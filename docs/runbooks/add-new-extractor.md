@@ -85,7 +85,7 @@ The key must match the extractor's `source_name` property and the value used in
 - Add to source table in architecture docs
 
 ### 7. Risk Classification
-New extractors are **Track B** (medium risk). Open a PR; merging to main deploys.
+New extractors are **Track B** (medium risk). Push directly to main after CI passes.
 
 ## Checklist
 - [ ] Implements `BaseExtractor` interface

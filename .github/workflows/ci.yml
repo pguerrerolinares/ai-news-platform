@@ -52,7 +52,7 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-latest
-    # Same image as frontend/Dockerfile, so the build here is the one that gets deployed
+    # Same build image as frontend/Dockerfile
     container: oven/bun:1-alpine
     defaults:
       run:

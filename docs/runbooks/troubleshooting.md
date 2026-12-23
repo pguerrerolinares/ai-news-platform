@@ -29,8 +29,8 @@
 
 **Fixes**:
 1. Check API logs: `docker compose logs api --tail=50`
-2. Check if port 8000 is in use: `docker compose ps`
-3. Run health check manually: `curl -sf http://localhost:8000/health`
+2. Check container status: `docker compose ps`
+3. Run health check manually: `docker compose exec api curl -sf http://localhost:8000/health` (the port is not published on the host)
 4. Check if migration failed: `docker compose exec api alembic current`
 5. Rollback: see `docs/runbooks/deployment.md`
 

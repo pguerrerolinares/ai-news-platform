@@ -36,7 +36,7 @@ vectoriales, y las sirve a traves de una API REST + frontend React.
 ```bash
 # Clonar y configurar
 git clone <repo> && cd ai-news-platform
-cp .env.example .env  # Rellenar secretos
+cp .env.example .env  # Rellenar secretos (JWT_SECRET de 32+ caracteres)
 
 # Entorno de desarrollo
 python -m venv .venv && source .venv/bin/activate
@@ -44,6 +44,7 @@ pip install -e ".[api,pipeline,dev]"
 
 # Base de datos
 docker compose up db -d
+set -a && source .env && set +a   # Alembic no lee .env
 alembic upgrade head
 
 # API

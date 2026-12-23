@@ -68,13 +68,14 @@ flowchart TD
 ```bash
 # Setup
 git clone <repo> && cd ai-news-platform
-cp .env.example .env  # Fill in secrets
+cp .env.example .env  # Fill in secrets (JWT_SECRET: 32+ characters)
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[api,pipeline,dev]"
 git config core.hooksPath .githooks
 
 # Database (requires Docker for PostgreSQL)
 docker compose up db -d
+set -a && source .env && set +a  # Alembic does not read .env
 alembic upgrade head
 
 # Run API
@@ -186,7 +187,7 @@ ai-news-platform/
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | GET | /health | No | Health check (200/503) |
-| GET | /metrics | No | Prometheus (localhost only) |
+| GET | /metrics | No | Prometheus (not routed by the public nginx) |
 | POST | /api/auth/guest | No | Get guest token (read-only, 24h TTL, 10/min) |
 | GET | /api/items | Guest/JWT | List items (filters: source, topic, date, limit, offset) |
 | GET | /api/items/count | Guest/JWT | Count matching items |

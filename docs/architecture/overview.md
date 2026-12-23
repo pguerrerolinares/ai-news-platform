@@ -221,7 +221,7 @@ The feed ranking system replaces simple chronological ordering with quality-awar
 ```mermaid
 flowchart TD
     subgraph "Composite Score (per item)"
-        V[Velocity<br/>stars/hr, points/hr<br/>weight: 0.35]
+        V[Velocity<br/>stars/day, points/hr<br/>weight: 0.35]
         R[Relevance<br/>LLM score<br/>weight: 0.30]
         T[Recency<br/>48h decay<br/>weight: 0.20]
         TP[Topic<br/>bonus for trending topics<br/>weight: 0.15]
@@ -229,9 +229,9 @@ flowchart TD
     end
 
     subgraph "Feed Builder (query-time)"
-        CAN[Fetch Candidates<br/>limit × 5 pool<br/>48h → 72h → 168h] --> COL[Variant Collapse<br/>HF model dedup]
-        COL --> LR[Live Rescore<br/>fresh composite_score]
-        LR --> MMR[MMR Diversification<br/>λ=0.7 quality vs diversity]
+        CAN[Fetch Candidates<br/>limit × 5 pool<br/>48h → 72h → 168h] --> LR[Live Rescore<br/>fresh composite_score]
+        LR --> COL[Variant Collapse<br/>HF model dedup]
+        COL --> MMR[MMR Diversification<br/>λ=0.7 quality vs diversity]
         MMR --> PAG[Paginate<br/>offset + limit]
     end
 

@@ -52,7 +52,7 @@ gunzip -c /tmp/restore.sql.gz | docker compose exec -T db psql -U ainews ainews
 ### 4. Restart services
 ```bash
 docker compose up -d api pipeline-cron
-./scripts/health_check.sh
+./scripts/health_check.sh https://pguerrero.me/ai-news/health
 ```
 
 ## Verify Backup Integrity
@@ -61,7 +61,7 @@ Periodically test restores:
 ```bash
 # Create a test database
 docker compose exec db createdb -U ainews ainews_test_restore
-gunzip -c /tmp/ainews-backups/latest.sql.gz | docker compose exec -T db psql -U ainews ainews_test_restore
+gunzip -c "$(ls -t /tmp/ainews-backups/*.sql.gz | head -1)" | docker compose exec -T db psql -U ainews ainews_test_restore
 
 # Verify data
 docker compose exec db psql -U ainews ainews_test_restore -c "SELECT count(*) FROM news_items;"

@@ -21,7 +21,7 @@ through the labels in that file (see also `docs/adr/001-remote-mcp-server.md`).
 - The `mcp` service is reachable at `https://pguerrero.me/ai-news/mcp` (MCP router has priority=100, above the frontend's 50, so it matches before the SPA catch-all — see `docs/adr/001-remote-mcp-server.md`)
 
 **Configuration:**
-1. In Coolify UI → **Environment Variables** → set `CORS_ORIGINS=https://pguerrero.me`
+1. In Coolify UI → **Environment Variables** → set the values of `.env.example`: at least `POSTGRES_PASSWORD`, `JWT_SECRET` (32+ characters), `ANTHROPIC_API_KEY`, `EMBEDDING_API_KEY` and `CORS_ORIGINS=https://pguerrero.me`. The compose file builds `DATABASE_URL` and `DATABASE_URL_SYNC` itself
 2. Click **Redeploy**
 3. Verify:
    ```bash
