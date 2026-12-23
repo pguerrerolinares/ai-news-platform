@@ -149,7 +149,7 @@ class TestTrendSemantic:
         await seed_embedding(db_session, far, vector=_unit_vector_at_distance(0.47))
         fake = AsyncMock(spec=EmbeddingService)
         fake.embed_text.return_value = _QUERY_VECTOR
-        monkeypatch.setattr("src.api.routes.stats._embedding_service", fake)
+        monkeypatch.setattr("src.api.routes.stats._get_embedding_service", lambda: fake)
 
         resp = await client.get(
             "/api/stats/trend",
@@ -215,7 +215,7 @@ class TestTrendSemantic:
     ):
         fake = AsyncMock(spec=EmbeddingService)
         fake.embed_text.side_effect = RuntimeError("no api key")
-        monkeypatch.setattr("src.api.routes.stats._embedding_service", fake)
+        monkeypatch.setattr("src.api.routes.stats._get_embedding_service", lambda: fake)
 
         resp = await client.get(
             "/api/stats/trend",

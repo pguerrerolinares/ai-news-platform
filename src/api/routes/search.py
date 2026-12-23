@@ -11,6 +11,7 @@ resolves the ForwardRef against).
 """
 
 from datetime import date
+from functools import lru_cache
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -22,26 +23,22 @@ from sqlalchemy.orm import defer
 
 from src.api.auth import UserClaims, require_auth_or_guest
 from src.api.errors import APIError
-from src.api.pagination import count_query, set_total_count_header
+from src.api.pagination import fetch_page, filter_items
 from src.api.ratelimit import get_client_ip
 from src.api.schemas import ErrorWrapper, NewsItemResponse
 from src.core.database import get_session
 from src.core.models import NewsItem
-from src.core.queries import day_end_exclusive, day_start, effective_date
+from src.core.queries import effective_date
 from src.rag.retriever import EmbeddingUnavailableError, Retriever
 
 router = APIRouter(prefix="/api/search", tags=["search"])
 limiter = Limiter(key_func=get_client_ip)
 
-# F-11: module-level singleton — avoids rebuilding the OpenAI/httpx client per request.
-_retriever: Retriever | None = None
 
-
+# F-11: cached singleton — avoids rebuilding the OpenAI/httpx client per request.
+@lru_cache
 def _get_retriever() -> Retriever:
-    global _retriever
-    if _retriever is None:
-        _retriever = Retriever()
-    return _retriever
+    return Retriever()
 
 
 def _check_date_range(date_from: date | None, date_to: date | None) -> None:
@@ -88,16 +85,7 @@ def _build_search_query(
 
     query = select(NewsItem).where(fts_match).options(defer(NewsItem.full_text))
 
-    if topic:
-        query = query.where(NewsItem.topic == topic)
-    if source:
-        query = query.where(NewsItem.source == source)
-    if date_from:
-        query = query.where(effective_date >= day_start(date_from))
-    if date_to:
-        query = query.where(effective_date < day_end_exclusive(date_to))
-
-    return query
+    return filter_items(query, topic=topic, source=source, date_from=date_from, date_to=date_to)
 
 
 @router.get(
@@ -131,24 +119,14 @@ async def search_items(
     _check_date_range(date_from, date_to)
     query = _build_search_query(q, topic, date_from, date_to, source)
 
-    # Count total matching results (before limit/offset)
-    total = await count_query(session, query)
-    set_total_count_header(response, total)
-
-    # Apply sorting
     if sort_by == "date":
-        query = query.order_by(effective_date.desc())
+        order = effective_date.desc()
     elif sort_by == "score":
-        query = query.order_by(NewsItem.score.desc().nulls_last())
+        order = NewsItem.score.desc().nulls_last()
     else:  # relevance (default)
-        query = query.order_by(func.ts_rank(NewsItem.search_vector, _ts_query(q)).desc())
+        order = func.ts_rank(NewsItem.search_vector, _ts_query(q)).desc()
 
-    query = query.offset(offset).limit(limit)
-
-    result = await session.execute(query)
-    items = result.scalars().all()
-
-    return [NewsItemResponse.model_validate(item) for item in items]
+    return await fetch_page(session, response, query, order, limit=limit, offset=offset)
 
 
 @router.get(

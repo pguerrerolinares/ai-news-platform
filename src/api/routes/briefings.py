@@ -72,30 +72,13 @@ async def get_briefing(
         .offset(offset)
         .limit(limit)
     )
-    items = items_result.scalars().all()
+    items = [NewsItemResponse.model_validate(item) for item in items_result.scalars().all()]
 
     set_cache_header(response)
-
     if briefing:
-        return BriefingResponse(
-            date=briefing.date,
-            total_items=briefing.total_items,
-            items_extracted=briefing.items_extracted,
-            items_after_dedup=briefing.items_after_dedup,
-            items_filtered=briefing.items_filtered,
-            trending_count=briefing.trending_count,
-            duration_seconds=briefing.duration_seconds,
-            sources_used=briefing.sources_used,
-            generated_at=briefing.generated_at,
-            items=[NewsItemResponse.model_validate(item) for item in items],
-        )
-
+        return BriefingResponse.model_validate(briefing).model_copy(update={"items": items})
     # Synthesize minimal response from items only (no DailyBriefing record exists)
-    return BriefingResponse(
-        date=briefing_date,
-        generated_at=None,
-        items=[NewsItemResponse.model_validate(item) for item in items],
-    )
+    return BriefingResponse(date=briefing_date, items=items)
 
 
 @router.get(
@@ -119,21 +102,6 @@ async def list_briefings(
     result = await session.execute(
         select(DailyBriefing).order_by(DailyBriefing.date.desc()).offset(offset).limit(limit)
     )
-    briefings = result.scalars().all()
-
     set_cache_header(response)
-    return [
-        BriefingResponse(
-            date=b.date,
-            total_items=b.total_items,
-            items_extracted=b.items_extracted,
-            items_after_dedup=b.items_after_dedup,
-            items_filtered=b.items_filtered,
-            trending_count=b.trending_count,
-            duration_seconds=b.duration_seconds,
-            sources_used=b.sources_used,
-            generated_at=b.generated_at,
-            items=[],
-        )
-        for b in briefings
-    ]
+    # DailyBriefing has no `items` attribute, so each response keeps the empty default.
+    return [BriefingResponse.model_validate(b) for b in result.scalars().all()]

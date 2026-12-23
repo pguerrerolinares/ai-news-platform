@@ -68,73 +68,13 @@ class Retriever:
 
         await force_exact_scan(session)
 
-        if recency_days is None:
-            return await self._search(
-                session,
-                query_vec,
-                limit,
-                topic=topic,
-                source=source,
-                date_from=date_from,
-                date_to=date_to,
-                since=None,
-            )
-
-        since = datetime.now(tz=UTC) - timedelta(days=recency_days)
-        items = await self._search(
-            session,
-            query_vec,
-            limit,
-            topic=topic,
-            source=source,
-            date_from=date_from,
-            date_to=date_to,
-            since=since,
-        )
-
-        # Fallback to full range if not enough recent results
-        if len(items) < limit:
-            logger.info(
-                "retriever_recency_fallback",
-                recent_count=len(items),
-                limit=limit,
-                recency_days=recency_days,
-            )
-            items = await self._search(
-                session,
-                query_vec,
-                limit,
-                topic=topic,
-                source=source,
-                date_from=date_from,
-                date_to=date_to,
-                since=None,
-            )
-
-        return items
-
-    async def _search(
-        self,
-        session: AsyncSession,
-        query_vec: list[float],
-        limit: int,
-        *,
-        topic: str | None,
-        source: str | None,
-        date_from: date | None,
-        date_to: date | None,
-        since: datetime | None,
-    ) -> list[NewsItem]:
-        """Execute a similarity search with optional filters."""
-        settings = get_settings()
         stmt = (
             select(NewsItem)
             .join(ItemEmbedding, NewsItem.id == ItemEmbedding.item_id)
-            .where(ItemEmbedding.model == settings.embedding_model)
+            .where(ItemEmbedding.model == get_settings().embedding_model)
             .order_by(ItemEmbedding.embedding.cosine_distance(query_vec))
             .limit(limit)
         )
-
         if topic:
             stmt = stmt.where(NewsItem.topic == topic)
         if source:
@@ -143,8 +83,19 @@ class Retriever:
             stmt = stmt.where(effective_date >= day_start(date_from))
         if date_to:
             stmt = stmt.where(effective_date < day_end_exclusive(date_to))
-        if since:
-            stmt = stmt.where(effective_date >= since)
+
+        if recency_days is not None:
+            since = datetime.now(tz=UTC) - timedelta(days=recency_days)
+            recent = await session.execute(stmt.where(effective_date >= since))
+            items = list(recent.scalars().all())
+            if len(items) >= limit:
+                return items
+            logger.info(
+                "retriever_recency_fallback",
+                recent_count=len(items),
+                limit=limit,
+                recency_days=recency_days,
+            )
 
         result = await session.execute(stmt)
         return list(result.scalars().all())

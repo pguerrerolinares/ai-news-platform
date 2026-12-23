@@ -66,7 +66,9 @@ async def _seed_corpus(db_session) -> list[float]:
 def _use_fake_embedding(monkeypatch, vector: list[float]) -> None:
     fake = AsyncMock(spec=EmbeddingService)
     fake.embed_text.return_value = vector
-    monkeypatch.setattr("src.api.routes.search._retriever", Retriever(embedding_service=fake))
+    monkeypatch.setattr(
+        "src.api.routes.search._get_retriever", lambda: Retriever(embedding_service=fake)
+    )
 
 
 class TestSemanticEmbeddingFailure:
@@ -80,7 +82,9 @@ class TestSemanticEmbeddingFailure:
     ):
         fake = AsyncMock(spec=EmbeddingService)
         fake.embed_text.side_effect = RuntimeError("no api key")
-        monkeypatch.setattr("src.api.routes.search._retriever", Retriever(embedding_service=fake))
+        monkeypatch.setattr(
+            "src.api.routes.search._get_retriever", lambda: Retriever(embedding_service=fake)
+        )
 
         resp = await client.get(
             "/api/search/semantic",
