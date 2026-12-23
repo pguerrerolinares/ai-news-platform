@@ -1,3 +1,9 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -15,19 +21,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *logging
 
   api:
     build: .
     restart: unless-stopped
-    depends_on:
+    depends_on: &db-ready
       db:
         condition: service_healthy
-    environment:
+    environment: &database-urls
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ainews}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ainews}
       DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-ainews}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ainews}
     env_file:
@@ -38,50 +40,30 @@ services:
       timeout: 5s
       start_period: 15s
       retries: 3
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *logging
 
   pipeline:
     build: .
     restart: "no"
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ainews}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ainews}
-      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-ainews}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ainews}
+    depends_on: *db-ready
+    environment: *database-urls
     env_file:
       - .env
     command: ["python", "-m", "src.main"]
     profiles:
       - pipeline
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *logging
 
   pipeline-cron:
     build: .
     restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ainews}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ainews}
-      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-ainews}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ainews}
+    depends_on: *db-ready
+    environment: *database-urls
     env_file:
       - .env
     profiles:
       - cron
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *logging
 
   nginx:
     image: nginx:1.27-alpine
@@ -102,11 +84,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *logging
 
   certbot:
     image: certbot/certbot
@@ -115,11 +93,7 @@ services:
       - certbot-www:/var/www/certbot
     profiles:
       - certbot
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *logging
 
 volumes:
   pgdata:

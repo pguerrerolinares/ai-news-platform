@@ -12,9 +12,10 @@
 ```python
 from __future__ import annotations
 import httpx
-from src.extractors.base import BaseExtractor, ExtractedItem
 from src.core.config import get_settings
 from src.core.logging import get_logger
+from src.extractors._common import record_extraction
+from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
 
@@ -45,12 +46,16 @@ class SourceNameExtractor(BaseExtractor):
                 metadata={...},
             ))
 
-        logger.info("extraction_complete", source=self.source_name, count=len(items))
-        return sorted(items, key=lambda x: x.score or 0, reverse=True)[:settings.max_items_per_source]
+        items = sorted(items, key=lambda x: x.score or 0, reverse=True)[:settings.max_items_per_source]
+        record_extraction(logger, self.source_name, items)  # log line + items_extracted_total
+        return items
 ```
 
+If the URLs come from outside (config or a feed), fetch them with `safe_get` from `src/core/ssrf.py`, not with
+`client.get`. RSS-like sources can use `parse_feed_date` from `_common.py`.
+
 ### 3. Add Config (if needed)
-Add environment variables to `src/core/config.py` and `.env.example`.
+Add settings to `src/core/config.py`; to `.env.example` only if the value has to be filled in (a key).
 
 ### 4. Register in the Extractor Registry
 Add an entry to `EXTRACTOR_REGISTRY` in `src/extractors/__init__.py`, mapping the
@@ -65,7 +70,7 @@ EXTRACTOR_REGISTRY: dict[str, str] = {
 
 The key must match the extractor's `source_name` property and the value used in
 `settings.enabled_sources_list`. To enable the source, add it to the
-`enabled_sources` default in `src/core/config.py`.
+`enabled_sources` default in `src/core/config.py` and to a tier in `src/pipeline/scheduler.py`.
 
 ### 5. Write Tests
 ```bash
@@ -78,10 +83,9 @@ The key must match the extractor's `source_name` property and the value used in
 ### 6. Update Documentation
 - Add source to `AGENTS.md` file map
 - Add to source table in architecture docs
-- Update `.env.example` if new config added
 
 ### 7. Risk Classification
-New extractors are **Track B** (medium risk). Push directly to main after CI passes.
+New extractors are **Track B** (medium risk). Open a PR; merging to main deploys.
 
 ## Checklist
 - [ ] Implements `BaseExtractor` interface
@@ -89,5 +93,4 @@ New extractors are **Track B** (medium risk). Push directly to main after CI pas
 - [ ] Handles errors gracefully (logs, doesn't crash pipeline)
 - [ ] Respects `max_items_per_source` limit
 - [ ] Has unit tests
-- [ ] Config documented in `.env.example`
 - [ ] AGENTS.md updated

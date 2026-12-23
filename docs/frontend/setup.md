@@ -2,5 +2,5 @@
 
 {%
   include-markdown "../../frontend/README.md"
-  start="# React + TypeScript + Vite"
+  start="# AI News — frontend"
 %}

@@ -1,13 +1,8 @@
 # Backup & Restore Runbook
 
-> **Compose vigente**: producción corre con `docker-compose.coolify.yml` (Coolify),
-> no con el `docker-compose.yml` standalone que asumen los comandos `docker compose`
-> de abajo — ver la nota en `docs/runbooks/deployment.md`. Contra Coolify, sustituye
-> `docker compose ...` por `docker compose -f docker-compose.coolify.yml ...` (o
-> ejecuta los `docker exec`/`psql` equivalentes contra el contenedor `db` real). El
-> cron de backup (`./scripts/backup.sh`) corre en el host, fuera de Coolify — su
-> instalación efectiva en el VPS actual no está verificada (ver hallazgo #3,
-> excluido de esta campaña).
+> Producción corre con `docker-compose.coolify.yml` (Coolify). Los comandos `docker compose ...` de abajo, y el que lleva
+> dentro `scripts/backup.sh`, asumen el `docker-compose.yml` de la raíz: contra Coolify, ejecuta el `pg_dump`/`psql`
+> equivalente en el contenedor `db` real (`docker ps`). No está verificado que el cron de backup esté instalado en el VPS.
 
 ## Automated Backups
 
@@ -46,7 +41,7 @@ cp /tmp/ainews-backups/ainews_20260217_020000.sql.gz /tmp/restore.sql.gz
 ### 2. Stop services
 ```bash
 cd /opt/ai-news-platform
-docker compose stop api pipeline
+docker compose stop api pipeline-cron
 ```
 
 ### 3. Restore
@@ -56,7 +51,7 @@ gunzip -c /tmp/restore.sql.gz | docker compose exec -T db psql -U ainews ainews
 
 ### 4. Restart services
 ```bash
-docker compose up -d api
+docker compose up -d api pipeline-cron
 ./scripts/health_check.sh
 ```
 

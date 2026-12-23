@@ -7,29 +7,19 @@ query your news platform directly from any Claude Code session.
 
 ## How the server starts
 
-The entry point is `src/mcp/server.py`. The module-level docstring confirms the
-launch command:
-
-```
-Run with: python -m src.mcp.server
-```
-
-The server speaks the MCP **stdio** transport (`mcp.run(transport="stdio")`),
-which is the standard mode expected by Claude Code.
+Run `python -m src.mcp.server`. It speaks **stdio** by default, which is what Claude Code expects for a
+local server; production sets `MCP_TRANSPORT=streamable-http`.
 
 ---
 
-## Environment variables (read from `_get_client()`)
+## Environment variables
 
-```python
-# src/mcp/server.py
-base_url = os.environ.get("MCP_API_BASE_URL", "http://localhost:8000")
-_client = APIClient(base_url=base_url)
-```
-
-| Variable           | Required | Default                 | Notes                      |
-|--------------------|----------|-------------------------|----------------------------|
-| `MCP_API_BASE_URL` | No       | `http://localhost:8000` | Override for prod endpoint |
+| Variable           | Default                 | Notes                                            |
+|--------------------|-------------------------|--------------------------------------------------|
+| `MCP_API_BASE_URL` | `http://localhost:8000` | REST API the tools call                          |
+| `MCP_TRANSPORT`    | `stdio`                 | `stdio` or `streamable-http`                     |
+| `MCP_PORT`         | `8001`                  | Only with `streamable-http`                      |
+| `MCP_PUBLIC_HOST`  | `pguerrero.me`          | Allowed `Host` header, only with `streamable-http` |
 
 No credentials are required. The server auto-acquires a **guest token** via
 `POST /api/auth/guest` on first use — that endpoint is unauthenticated by
@@ -58,9 +48,6 @@ claude mcp add ai-news \
 > point your client at `https://pguerrero.me/ai-news/mcp` directly — see
 > `docs/adr/001-remote-mcp-server.md`.
 
-Claude Code saves this to `~/.claude/mcp_servers.json` and launches the process
-automatically whenever an MCP-enabled session starts.
-
 ### Option B — `.mcp.json` in the project root
 
 Create or extend `.mcp.json`:
@@ -88,7 +75,7 @@ Create or extend `.mcp.json`:
 ## Authentication model
 
 The server calls `POST /api/auth/guest` on first use to obtain a short-lived
-JWT. This token is cached in-process for the lifetime of the MCP server.
+JWT (24h). It is cached in-process and refreshed once when the API answers 401.
 
 **Capabilities of the guest token:**
 
@@ -97,10 +84,7 @@ JWT. This token is cached in-process for the lifetime of the MCP server.
 | `search` (keyword or semantic)      | Yes    |
 | `get_item`, `find_similar`          | Yes    |
 | `topic_trend`, `get_top`            | Yes    |
-| Chat / RAG (`POST /api/chat`)       | No — requires full user auth, not exposed as an MCP tool |
-
-The server exposes **read-only** tools. There is no chat tool because the RAG
-chat endpoint requires a full authenticated user session.
+| Chat / RAG (`POST /api/chat`)       | No — rejects guest tokens, not exposed as an MCP tool |
 
 ---
 
@@ -138,7 +122,7 @@ The server must be launched from the project root, not from inside `src/`.
 Ensure Claude Code's working directory or the `cwd` key in `.mcp.json` points
 to the project root.
 
-### `RuntimeError: MCP guest token acquisition failed: <status>`
+### `backend unavailable (...)`
 
 The API server is not reachable at the configured `MCP_API_BASE_URL`.
 - Local: ensure `uvicorn src.api.app:app` is running on port 8000.
@@ -151,12 +135,5 @@ The `mcp` package (FastMCP) is not installed in the Python environment being
 used. Run:
 
 ```bash
-.venv/bin/pip install mcp
-# or check pyproject.toml for the correct dependency name
+.venv/bin/pip install -e ".[api]"
 ```
-
-### Token expires mid-session
-
-The in-process guest token is not refreshed automatically. Restart the MCP
-server process (restart the Claude Code session or run `claude mcp restart
-ai-news`).

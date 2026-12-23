@@ -1,69 +1,12 @@
 # Deployment Runbook
 
-> **Compose vigente en producción**: el VPS actual despliega con Coolify usando
-> `docker-compose.coolify.yml` (Traefik hace TLS/routing; ver sección 3b y
-> `docs/adr/001-remote-mcp-server.md`). Es lo único que corre hoy en `pguerrero.me`.
->
-> `docker-compose.yml` (nginx + certbot propios, sin Coolify) es la ruta **standalone**
-> descrita en las secciones 1-2 de abajo, y **no se usa en producción desde que se
-> adoptó Coolify**. Además, sus servicios `api`/`pipeline`/`pipeline-cron` usan
-> `build: .` sin `dockerfile:`, y no hay ya un `Dockerfile` en la raíz (se separó en
-> `Dockerfile.api` / `Dockerfile.pipeline` / `Dockerfile.mcp`) — ese `docker compose up`
-> falla tal cual está hoy. Tratar las secciones 1-2 y "Rollback" como referencia
-> histórica, no como procedimiento probado; para producción real, usar la sección 3b
-> y el resto de este runbook adaptado a `docker-compose.coolify.yml` (comandos
-> `docker compose -f docker-compose.coolify.yml ...`).
+Production runs on a Hetzner VPS with Coolify, from `docker-compose.coolify.yml`: Traefik does TLS and routing
+through the labels in that file (see also `docs/adr/001-remote-mcp-server.md`).
 
-## Initial VPS Setup (Hetzner CX22)
+`docker-compose.yml` (own nginx + certbot, no Coolify) is not used in production and only its `db` service starts today:
+[issue 42](https://github.com/pguerrerolinares/ai-news-platform/issues/42).
 
-### 1. Server Provisioning
-```bash
-# After creating VPS in Hetzner console:
-ssh root@YOUR_VPS_IP
-
-# Update system
-apt update && apt upgrade -y
-
-# Install Docker
-curl -fsSL https://get.docker.com | sh
-
-# Install Docker Compose plugin
-apt install docker-compose-plugin -y
-
-# Create deploy user
-useradd -m -s /bin/bash deploy
-usermod -aG docker deploy
-
-# Setup SSH key for deploy user
-mkdir -p /home/deploy/.ssh
-cp ~/.ssh/authorized_keys /home/deploy/.ssh/
-chown -R deploy:deploy /home/deploy/.ssh
-```
-
-### 2. Clone Repository
-```bash
-su - deploy
-git clone <REPO_URL> /opt/ai-news-platform
-cd /opt/ai-news-platform
-cp .env.example .env
-# Edit .env with production values
-```
-
-### 3. Domain + SSL (direct docker-compose.yml)
-```bash
-# Point domain A record to VPS IP first, then:
-docker compose --profile certbot run certbot certonly \
-  --webroot -w /var/www/certbot \
-  -d YOUR_DOMAIN --email YOUR_EMAIL --agree-tos
-
-# Enable HTTPS in nginx.conf (uncomment HTTPS server block)
-# Update YOUR_DOMAIN placeholders
-docker compose restart nginx
-```
-
-### 3b. Domain + SSL (Coolify deployment)
-
-If deploying via Coolify (`docker-compose.coolify.yml`), Traefik handles SSL via labels in the compose file.
+## Setup in Coolify
 
 **Prerequisites:**
 1. Traefik proxy must be **running** in Coolify (Servers → localhost → Proxy → Start)
@@ -83,64 +26,37 @@ If deploying via Coolify (`docker-compose.coolify.yml`), Traefik handles SSL via
 3. Verify:
    ```bash
    # Should return 200 with Strict-Transport-Security header
-   curl -I https://pguerrero.me
+   curl -I https://pguerrero.me/ai-news/
 
-   # Should return 307 redirect to HTTPS
-   curl -I http://pguerrero.me
+   # Should redirect to HTTPS
+   curl -I http://pguerrero.me/ai-news/
 
-   # SSE chat endpoint (requires auth token)
-   curl -N -H "Authorization: Bearer <token>" https://pguerrero.me/api/chat
+   # API through the frontend's nginx: {"status":"healthy",...}
+   curl https://pguerrero.me/ai-news/health
 
    # Certificate check
    openssl s_client -connect pguerrero.me:443 -brief
    ```
 
-### 4. Start Services
+## Routine Deploy
+
+Merge to main -> CI passes -> the Deploy job calls the Coolify webhook -> Coolify rebuilds and restarts the containers.
+`api` and `pipeline-cron` run `alembic upgrade head` on start.
+
+The Deploy job in green only means that the webhook answered. Check the deployment in the Coolify UI, or:
+
 ```bash
-cd /opt/ai-news-platform
-docker compose up -d
-docker compose exec api alembic upgrade head
-./scripts/health_check.sh
+./scripts/health_check.sh https://pguerrero.me/ai-news/health 300
 ```
 
-### 5. Setup Cron
-```bash
-# Daily pipeline at 8:00 UTC
-crontab -e
-# Add: 0 8 * * * cd /opt/ai-news-platform && docker compose --profile pipeline run --rm pipeline
+The old version keeps answering until the containers are replaced, so a healthy answer alone does not prove the new one is up.
 
-# Daily backup at 2:00 UTC
-# Add: 0 2 * * * cd /opt/ai-news-platform && ./scripts/backup.sh
-
-# SSL renewal monthly
-# Add: 0 0 1 * * cd /opt/ai-news-platform && docker compose --profile certbot run certbot renew && docker compose restart nginx
-```
-
-## Routine Deploy (Automated via GitHub Actions)
-
-Push to main -> CI passes -> CD deploys automatically.
-
-## Manual Deploy
-```bash
-ssh deploy@YOUR_VPS
-cd /opt/ai-news-platform
-git pull origin main
-docker compose build --no-cache api
-docker compose up -d api
-docker compose exec api alembic upgrade head
-./scripts/health_check.sh
-```
+To stop automatic deploys, set the GitHub variable `COOLIFY_DEPLOY_ENABLED` to `false`.
 
 ## Rollback
-```bash
-# Check previous version
-cat .prev_version
 
-# Rollback to specific commit
-git checkout <COMMIT_SHA> -- .
-docker compose build --no-cache api
-docker compose up -d api
-```
+Redeploy a previous version from the deployment history in the Coolify UI, or revert the commit on main. Neither undoes
+migrations: run `alembic downgrade <revision>` in the `api` container first if the reverted commit added one.
 
 ## Troubleshooting: Coolify + Traefik
 
