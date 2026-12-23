@@ -1,7 +1,7 @@
 import { Badge } from '@/components/ui/badge'
-import { SOURCE_COLORS, TOPIC_LABELS, safeUrl } from '@/lib/constants'
+import { TOPIC_LABELS, safeUrl } from '@/lib/constants'
 import type { NewsItem } from '@/lib/types'
-import { IconTrendingUp } from '@tabler/icons-react'
+import { IconTrendingUp, IconWorldWww } from '@tabler/icons-react'
 import {
   SiYcombinator,
   SiGithub,
@@ -10,7 +10,6 @@ import {
   SiRss,
   SiHuggingface,
 } from '@icons-pack/react-simple-icons'
-import { IconWorldWww } from '@tabler/icons-react'
 import type { ComponentType, SVGProps } from 'react'
 
 const SOURCE_ICONS: Record<string, { icon: ComponentType<SVGProps<SVGSVGElement>>; color: string }> = {
@@ -24,8 +23,7 @@ const SOURCE_ICONS: Record<string, { icon: ComponentType<SVGProps<SVGSVGElement>
   webscraper: { icon: IconWorldWww, color: '#06B6D4' },
 }
 
-function timeAgo(dateStr: string | null): string {
-  if (!dateStr) return ''
+function timeAgo(dateStr: string): string {
   const diff = Date.now() - new Date(dateStr).getTime()
   const minutes = Math.floor(diff / 60000)
   if (minutes < 1) return 'now'
@@ -48,17 +46,15 @@ function extractDomain(url: string | null): string {
 export function NewsCard({ item }: { item: NewsItem }) {
   const href = safeUrl(item.url)
   const domain = extractDomain(item.url)
+  const source = SOURCE_ICONS[item.source]
 
   return (
     <article className="border-b border-border pb-4 transition-colors hover:bg-accent/50">
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1.5">
-        {SOURCE_ICONS[item.source] ? (
-          (() => {
-            const { icon: Icon, color } = SOURCE_ICONS[item.source]
-            return <Icon className="size-4" style={{ color }} />
-          })()
+        {source ? (
+          <source.icon className="size-4" style={{ color: source.color }} />
         ) : (
-          <Badge variant="outline" className={`text-xs ${SOURCE_COLORS[item.source] ?? ''}`}>
+          <Badge variant="outline" className="text-xs">
             {item.source}
           </Badge>
         )}

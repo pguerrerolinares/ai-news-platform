@@ -12,7 +12,6 @@ interface DatePickerProps {
   onChange: (date: Date | undefined) => void
   placeholder?: string
   toDate?: Date
-  disabled?: boolean
   className?: string
 }
 
@@ -21,7 +20,6 @@ export function DatePicker({
   onChange,
   placeholder = "Pick a date",
   toDate,
-  disabled,
   className,
 }: DatePickerProps) {
   const [open, setOpen] = React.useState(false)
@@ -36,7 +34,6 @@ export function DatePicker({
       <PopoverTrigger asChild>
         <Button
           variant="outline"
-          disabled={disabled}
           aria-label={value ? format(value, "PP") : placeholder}
           className={cn(
             "w-full justify-start text-left font-normal",

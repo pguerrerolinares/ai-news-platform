@@ -3,17 +3,15 @@ import { ThemeToggle } from '@/components/theme-toggle'
 import { useScrollDirection } from '@/hooks/use-scroll-direction'
 import { PillTabs } from '@/components/pill-tabs'
 
-const links = [
-  { to: '/', label: 'Latest' },
-  { to: '/top', label: 'Top' },
-  { to: '/timeline', label: 'Timeline' },
-  { to: '/briefing', label: 'Briefing' },
-  { to: '/search', label: 'Search' },
-  { to: '/discover', label: 'Discover' },
-  { to: '/admin', label: 'Admin' },
+const NAV_ITEMS = [
+  { value: '/', label: 'Latest' },
+  { value: '/top', label: 'Top' },
+  { value: '/timeline', label: 'Timeline' },
+  { value: '/briefing', label: 'Briefing' },
+  { value: '/search', label: 'Search' },
+  { value: '/discover', label: 'Discover' },
+  { value: '/admin', label: 'Admin' },
 ]
-
-const NAV_ITEMS = links.map(({ to, label }) => ({ value: to, label }))
 
 export function AppNav() {
   const scrollDir = useScrollDirection()
@@ -21,9 +19,9 @@ export function AppNav() {
   const { pathname } = useLocation()
 
   // Map the current pathname to the nearest nav value.
-  // "/" is exact; all others match if pathname starts with the link's path.
+  // "/" is the fallback; all others match if pathname starts with the link's path.
   const activeValue =
-    links.find(({ to }) => (to === '/' ? pathname === '/' : pathname.startsWith(to)))?.to ?? '/'
+    NAV_ITEMS.find(({ value }) => value !== '/' && pathname.startsWith(value))?.value ?? '/'
 
   return (
     <header

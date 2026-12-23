@@ -7,43 +7,20 @@ import { apiGet } from '@/lib/api'
 import { createAbortSwitch } from '@/lib/abortable'
 import type { NewsItem } from '@/lib/types'
 import { IconSearch, IconRefresh, IconNetwork } from '@tabler/icons-react'
+import { useApiQuery } from '@/hooks/use-api-query'
 import { useDocumentTitle } from '@/hooks/use-document-title'
 
 // ── Related items sub-component ─────────────────────────────────────────────
 
-interface RelatedPanelProps {
-  parentId: string
-}
+/** Fetches when mounted, i.e. each time the panel is opened. */
+function RelatedPanel({ parentId }: { parentId: string }) {
+  const { data, error, isFetching } = useApiQuery<NewsItem[]>(
+    `/api/items/${parentId}/similar`,
+    { limit: '5' },
+  )
+  const items = data?.data ?? []
 
-function RelatedPanel({ parentId }: RelatedPanelProps) {
-  const [items, setItems] = useState<NewsItem[] | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [fetched, setFetched] = useState(false)
-
-  const load = useCallback(async () => {
-    if (fetched) return
-    setLoading(true)
-    setError('')
-    setFetched(true)
-    try {
-      const { data } = await apiGet<NewsItem[]>(`/api/items/${parentId}/similar`, { limit: '5' })
-      setItems(data)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load related items')
-      setItems([])
-    } finally {
-      setLoading(false)
-    }
-  }, [parentId, fetched])
-
-  // Lazy-load on first mount (the parent controls visibility; this component
-  // fetches once when it's rendered, i.e. when the panel is opened).
-  useEffect(() => {
-    load()
-  }, [load])
-
-  if (loading) {
+  if (isFetching) {
     return (
       <div className="mt-3 space-y-3 rounded-md border border-border bg-accent/30 p-3">
         {Array.from({ length: 3 }).map((_, i) => (
@@ -59,12 +36,12 @@ function RelatedPanel({ parentId }: RelatedPanelProps) {
   if (error) {
     return (
       <div className="mt-3 rounded-md border border-border bg-accent/30 p-3">
-        <p className="text-xs text-destructive">{error}</p>
+        <p className="text-xs text-destructive">{error.message}</p>
       </div>
     )
   }
 
-  if (!items || items.length === 0) {
+  if (items.length === 0) {
     return (
       <div className="mt-3 rounded-md border border-border bg-accent/30 p-3">
         <p className="text-xs text-muted-foreground">No similar items found.</p>
@@ -86,11 +63,7 @@ function RelatedPanel({ parentId }: RelatedPanelProps) {
 
 // ── Result card with Related toggle ─────────────────────────────────────────
 
-interface ResultCardProps {
-  item: NewsItem
-}
-
-function ResultCard({ item }: ResultCardProps) {
+function ResultCard({ item }: { item: NewsItem }) {
   const [showRelated, setShowRelated] = useState(false)
 
   return (

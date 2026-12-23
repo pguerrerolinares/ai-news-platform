@@ -1,12 +1,12 @@
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 
-export interface PillTabsItem {
+interface PillTabsItem {
   value: string
   label: string
 }
 
-export interface PillTabsProps {
+interface PillTabsProps {
   items: PillTabsItem[]
   value: string
   onValueChange: (value: string) => void
