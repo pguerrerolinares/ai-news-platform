@@ -111,9 +111,8 @@ const HEALTH_DOT_COLORS: Record<SourceFreshness['status'], string> = {
 }
 
 function HealthDot({ status }: { status: SourceFreshness['status'] }) {
-  return (
-    <span className={`inline-block size-2 rounded-full ${HEALTH_DOT_COLORS[status]} shrink-0`} />
-  )
+  const color = HEALTH_DOT_COLORS[status] ?? HEALTH_DOT_COLORS.dead
+  return <span className={`inline-block size-2 rounded-full ${color} shrink-0`} />
 }
 
 function FreshnessStrip({ data }: { data: SourceFreshness[] }) {
@@ -355,7 +354,8 @@ function PipelineTable({
             <TableBody>
               {runs.map((run) => {
                 const isExpanded = expandedRunId === run.id
-                const badge = RUN_STATUS_BADGES[run.status]
+                // A status this build doesn't know yet must not crash the page
+                const badge = RUN_STATUS_BADGES[run.status] ?? RUN_STATUS_BADGES.degraded
                 return (
                   <Fragment key={run.id}>
                     <TableRow
