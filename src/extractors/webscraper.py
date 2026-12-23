@@ -18,13 +18,10 @@ from readability import Document
 
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import (
-    extractor_duration_seconds,
-    extractor_errors_total,
-    items_extracted_total,
-)
+from src.core.metrics import extractor_duration_seconds, extractor_errors_total
 from src.core.ssrf import safe_get
 from src.core.text_utils import strip_html
+from src.extractors._common import record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -57,32 +54,25 @@ _NON_CONTENT_SEGMENTS = frozenset(
 _USER_AGENT = "ai-news-platform/1.0 (+https://pguerrero.me)"
 
 
-def _extract_links_from_html(raw_html: str, base_url: str) -> list[dict[str, str]]:
-    """Parse <a> tags from raw HTML, resolving relative URLs.
-
-    Returns list of dicts with "href" and "text" keys,
-    matching the format previously provided by Crawl4AI.
-    """
+def _extract_links_from_html(raw_html: str, base_url: str) -> list[str]:
+    """Return the absolute URLs of the page's <a> tags, skipping #, javascript: and mailto:."""
     try:
         tree = lxml_html.fromstring(raw_html)
     except Exception:
         logger.warning("extract_links_parse_failed", base_url=base_url)
         return []
 
-    links: list[dict[str, str]] = []
+    links: list[str] = []
     for anchor in tree.iter("a"):
         href = anchor.get("href", "").strip()
         if not href or href.startswith(("#", "javascript:", "mailto:")):
             continue
-        # Resolve relative URLs.
-        absolute = urljoin(base_url, href)
-        text = (anchor.text_content() or "").strip()
-        links.append({"href": absolute, "text": text})
+        links.append(urljoin(base_url, href))
 
     return links
 
 
-def _filter_article_links(links: list[dict[str, str]], index_url: str) -> list[str]:
+def _filter_article_links(links: list[str], index_url: str) -> list[str]:
     """Filter discovered links to keep only likely article URLs.
 
     Rules:
@@ -98,11 +88,7 @@ def _filter_article_links(links: list[dict[str, str]], index_url: str) -> list[s
     seen: set[str] = set()
     result: list[str] = []
 
-    for link in links:
-        href = link.get("href", "").strip()
-        if not href:
-            continue
-
+    for href in links:
         parsed = urlparse(href)
 
         # Same domain only.
@@ -210,16 +196,8 @@ class WebScraperExtractor(BaseExtractor):
                             index_url=index_url,
                             error=str(exc),
                         )
-                        continue
 
-        items = items[:max_items]
-        items_extracted_total.labels(source=self.source_name).inc(len(items))
-        logger.info(
-            "extraction_complete",
-            source=self.source_name,
-            count=len(items),
-            index_urls=len(urls),
-        )
+        record_extraction(logger, self.source_name, items, index_urls=len(urls))
 
         return items
 

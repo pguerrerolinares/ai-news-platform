@@ -10,7 +10,8 @@ import httpx
 
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import extractor_duration_seconds, items_extracted_total
+from src.core.metrics import extractor_duration_seconds
+from src.extractors._common import record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -157,11 +158,10 @@ class GitHubTrendingExtractor(BaseExtractor):
             items.sort(key=lambda x: x.score or 0, reverse=True)
             items = items[:max_items]
 
-        items_extracted_total.labels(source=self.source_name).inc(len(items))
-        logger.info(
-            "extraction_complete",
-            source=self.source_name,
-            count=len(items),
+        record_extraction(
+            logger,
+            self.source_name,
+            items,
             total_trending=len(all_repos),
             ai_filtered=len(ai_repos),
         )

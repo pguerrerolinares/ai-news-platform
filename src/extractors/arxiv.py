@@ -12,19 +12,15 @@ from __future__ import annotations
 import asyncio
 import html
 import re
-from datetime import UTC, datetime
 
 import feedparser
 import httpx
 
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import (
-    extractor_duration_seconds,
-    extractor_errors_total,
-    items_extracted_total,
-)
+from src.core.metrics import extractor_duration_seconds, extractor_errors_total
 from src.core.text_utils import extract_feed_author, strip_html
+from src.extractors._common import parse_feed_date, record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -73,18 +69,10 @@ class ArxivExtractor(BaseExtractor):
                             category=category,
                             error=str(exc),
                         )
-                        continue
 
-        items.sort(key=lambda x: x.score or 0, reverse=True)
         items = items[:max_items]
 
-        items_extracted_total.labels(source=self.source_name).inc(len(items))
-        logger.info(
-            "extraction_complete",
-            source=self.source_name,
-            count=len(items),
-            categories=len(categories),
-        )
+        record_extraction(logger, self.source_name, items, categories=len(categories))
 
         if not items:
             extractor_errors_total.labels(source=self.source_name).inc()
@@ -130,7 +118,7 @@ class ArxivExtractor(BaseExtractor):
             link = entry.get("link", "")
             pdf_url = link.replace("/abs/", "/pdf/") if "/abs/" in link else ""
             authors = self._extract_authors(entry)
-            published = self._parse_published(entry)
+            published = parse_feed_date(entry)
 
             items.append(
                 ExtractedItem(
@@ -156,20 +144,14 @@ class ArxivExtractor(BaseExtractor):
         """Build a compiled regex OR-pattern from keyword list."""
         if not keywords:
             return None
-        escaped = [re.escape(kw) for kw in keywords]
-        pattern = "|".join(escaped)
-        return re.compile(pattern, re.IGNORECASE)
+        return re.compile("|".join(re.escape(kw) for kw in keywords), re.IGNORECASE)
 
     @staticmethod
     def _is_new_announcement(entry: dict) -> bool:
         """Check if an entry is a 'new' announcement (not replacement/cross-list)."""
-        summary = entry.get("summary", "") or ""
-        lower = summary.lower()
-        # arXiv RSS uses "Announce Type: new" in the description
-        if "announce type: new" in lower:
-            return True
-        # Also accept entries without announce type marker (some feeds omit it)
-        return "announce type:" not in lower
+        summary = (entry.get("summary", "") or "").lower()
+        # arXiv RSS uses "Announce Type: new" in the description; some feeds omit the marker
+        return "announce type: new" in summary or "announce type:" not in summary
 
     @staticmethod
     def _extract_arxiv_id(entry: dict) -> str | None:
@@ -178,8 +160,7 @@ class ArxivExtractor(BaseExtractor):
         match = re.search(r"arxiv\.org/abs/([^\s?#]+)", link)
         if match:
             # Strip version suffix (e.g. v1, v2)
-            arxiv_id = re.sub(r"v\d+$", "", match.group(1))
-            return arxiv_id
+            return re.sub(r"v\d+$", "", match.group(1))
         return None
 
     @staticmethod
@@ -201,22 +182,3 @@ class ArxivExtractor(BaseExtractor):
         if match:
             return match.group(1).strip()
         return "unknown"
-
-    @staticmethod
-    def _parse_published(entry: dict) -> datetime | None:
-        """Parse the published date from an entry."""
-        if hasattr(entry, "published_parsed") and entry.published_parsed:
-            try:
-                from time import mktime
-
-                return datetime.fromtimestamp(mktime(entry.published_parsed), tz=UTC)
-            except (ValueError, OverflowError, OSError):
-                pass
-        if hasattr(entry, "updated_parsed") and entry.updated_parsed:
-            try:
-                from time import mktime
-
-                return datetime.fromtimestamp(mktime(entry.updated_parsed), tz=UTC)
-            except (ValueError, OverflowError, OSError):
-                pass
-        return None

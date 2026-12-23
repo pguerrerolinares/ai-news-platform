@@ -78,14 +78,13 @@ class TestExtractLinksFromHtml:
         html = '<html><body><a href="https://example.com/post">Post</a></body></html>'
         links = _extract_links_from_html(html, "https://example.com")
         assert len(links) == 1
-        assert links[0]["href"] == "https://example.com/post"
-        assert links[0]["text"] == "Post"
+        assert links[0] == "https://example.com/post"
 
     def test_resolves_relative_urls(self):
         html = '<html><body><a href="/blog/post">Post</a></body></html>'
         links = _extract_links_from_html(html, "https://example.com/news")
         assert len(links) == 1
-        assert links[0]["href"] == "https://example.com/blog/post"
+        assert links[0] == "https://example.com/blog/post"
 
     def test_skips_anchors_and_javascript(self):
         html = """<html><body>
@@ -96,7 +95,7 @@ class TestExtractLinksFromHtml:
         </body></html>"""
         links = _extract_links_from_html(html, "https://example.com")
         assert len(links) == 1
-        assert "real" in links[0]["href"]
+        assert "real" in links[0]
 
     def test_handles_invalid_html(self):
         links = _extract_links_from_html("not html at all {{{{", "https://example.com")
@@ -111,9 +110,9 @@ class TestFilterArticleLinks:
 
     def test_filters_same_domain_only(self):
         links = [
-            {"href": "https://example.com/blog/article-one", "text": "Article 1"},
-            {"href": "https://other.com/blog/article-two", "text": "Article 2"},
-            {"href": "https://example.com/news/story", "text": "Story"},
+            "https://example.com/blog/article-one",
+            "https://other.com/blog/article-two",
+            "https://example.com/news/story",
         ]
         result = _filter_article_links(links, "https://example.com/news")
         assert len(result) == 2
@@ -121,10 +120,10 @@ class TestFilterArticleLinks:
 
     def test_filters_shallow_paths(self):
         links = [
-            {"href": "https://example.com/", "text": "Home"},
-            {"href": "https://example.com/news", "text": "News (same as index)"},
-            {"href": "https://example.com/single", "text": "Single segment"},
-            {"href": "https://example.com/blog/deep-article", "text": "Deep article"},
+            "https://example.com/",
+            "https://example.com/news",
+            "https://example.com/single",
+            "https://example.com/blog/deep-article",
         ]
         result = _filter_article_links(links, "https://example.com/news")
         assert len(result) == 1
@@ -132,21 +131,21 @@ class TestFilterArticleLinks:
 
     def test_deduplicates_links(self):
         links = [
-            {"href": "https://example.com/blog/article", "text": "Link 1"},
-            {"href": "https://example.com/blog/article", "text": "Link 2"},
-            {"href": "https://example.com/blog/article/", "text": "Link 3 trailing slash"},
+            "https://example.com/blog/article",
+            "https://example.com/blog/article",
+            "https://example.com/blog/article/",
         ]
         result = _filter_article_links(links, "https://example.com/news")
         assert len(result) == 1
 
     def test_filters_non_content_paths(self):
         links = [
-            {"href": "https://example.com/company/about", "text": "About"},
-            {"href": "https://example.com/user/login", "text": "Login"},
-            {"href": "https://example.com/legal/privacy", "text": "Privacy"},
-            {"href": "https://example.com/legal/terms", "text": "Terms"},
-            {"href": "https://example.com/site/contact", "text": "Contact"},
-            {"href": "https://example.com/blog/real-article", "text": "Article"},
+            "https://example.com/company/about",
+            "https://example.com/user/login",
+            "https://example.com/legal/privacy",
+            "https://example.com/legal/terms",
+            "https://example.com/site/contact",
+            "https://example.com/blog/real-article",
         ]
         result = _filter_article_links(links, "https://example.com")
         assert len(result) == 1
@@ -156,11 +155,10 @@ class TestFilterArticleLinks:
         result = _filter_article_links([], "https://example.com/news")
         assert result == []
 
-    def test_handles_links_without_href(self):
+    def test_handles_empty_href(self):
         links = [
-            {"text": "No href key"},
-            {"href": "", "text": "Empty href"},
-            {"href": "https://example.com/blog/valid", "text": "Valid"},
+            "",
+            "https://example.com/blog/valid",
         ]
         result = _filter_article_links(links, "https://example.com")
         assert len(result) == 1

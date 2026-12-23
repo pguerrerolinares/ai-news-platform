@@ -504,7 +504,7 @@ class TestRSSETags:
     async def test_304_returns_empty_list(self):
         """HTTP 304 Not Modified returns empty (feed unchanged)."""
         extractor = RSSExtractor()
-        extractor._etag_cache[FEED_URL_OPENAI] = {"etag": '"cached"'}
+        extractor._etag_cache[FEED_URL_OPENAI] = {"If-None-Match": '"cached"'}
 
         respx.get(FEED_URL_OPENAI_PINNED).mock(
             return_value=httpx.Response(304),
