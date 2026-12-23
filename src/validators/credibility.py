@@ -22,165 +22,23 @@ logger = get_logger(__name__)
 # ---------------------------------------------------------------------------
 _JACCARD_THRESHOLD = 0.65
 
-_STOPWORDS = frozenset(
-    {
-        # English
-        "the",
-        "a",
-        "an",
-        "is",
-        "are",
-        "was",
-        "were",
-        "be",
-        "been",
-        "being",
-        "have",
-        "has",
-        "had",
-        "do",
-        "does",
-        "did",
-        "will",
-        "would",
-        "could",
-        "should",
-        "may",
-        "might",
-        "shall",
-        "can",
-        "to",
-        "of",
-        "in",
-        "for",
-        "on",
-        "with",
-        "at",
-        "by",
-        "from",
-        "as",
-        "into",
-        "through",
-        "during",
-        "before",
-        "after",
-        "above",
-        "below",
-        "between",
-        "out",
-        "off",
-        "over",
-        "under",
-        "again",
-        "further",
-        "then",
-        "once",
-        "and",
-        "but",
-        "or",
-        "nor",
-        "not",
-        "so",
-        "yet",
-        "both",
-        "each",
-        "few",
-        "more",
-        "most",
-        "other",
-        "some",
-        "such",
-        "no",
-        "only",
-        "own",
-        "same",
-        "than",
-        "too",
-        "very",
-        "just",
-        "about",
-        "up",
-        "its",
-        "it",
-        "this",
-        "that",
-        "these",
-        "those",
-        "i",
-        "me",
-        "my",
-        "we",
-        "our",
-        "you",
-        "your",
-        "he",
-        "him",
-        "his",
-        "she",
-        "her",
-        "they",
-        "them",
-        "their",
-        "what",
-        "which",
-        "who",
-        "whom",
-        "how",
-        "when",
-        "where",
-        "why",
-        "all",
-        "if",
-        "there",
-        "here",
-        # Spanish
-        "el",
-        "la",
-        "los",
-        "las",
-        "un",
-        "una",
-        "unos",
-        "unas",
-        "de",
-        "del",
-        "en",
-        "con",
-        "por",
-        "para",
-        "al",
-        "es",
-        "son",
-        "fue",
-        "ser",
-        "como",
-        "mas",
-        "pero",
-        "su",
-        "sus",
-        "se",
-        "le",
-        "lo",
-        "que",
-        "y",
-        "o",
-        "e",
-        "ni",
-        "si",
-        "ya",
-        "ha",
-        "han",
-        "hay",
-        # AI-domain common words that inflate Jaccard similarity
-        "ai",
-        "model",
-        "new",
-        "data",
-        "using",
-        "based",
-        "learning",
-    }
-)
+_STOPWORDS_EN = """
+    the a an is are was were be been being have has had do does did will would could should
+    may might shall can to of in for on with at by from as into through during before after
+    above below between out off over under again further then once and but or nor not so yet
+    both each few more most other some such no only own same than too very just about up its
+    it this that these those i me my we our you your he him his she her they them their what
+    which who whom how when where why all if there here
+"""
+_STOPWORDS_ES = """
+    el la los las un una unos unas de del en con por para al es son fue ser como mas pero su
+    sus se le lo que y o e ni si ya ha han hay
+"""
+# AI-domain common words that inflate Jaccard similarity
+_STOPWORDS_AI = """
+    ai model new data using based learning
+"""
+_STOPWORDS = frozenset(f"{_STOPWORDS_EN} {_STOPWORDS_ES} {_STOPWORDS_AI}".split())
 
 _SOURCE_CREDIBILITY: dict[str, float] = {
     "arxiv": 0.3,
@@ -224,8 +82,7 @@ _PROFESSIONAL_PATTERNS: list[re.Pattern[str]] = [
 def _extract_domain(url: str) -> str | None:
     """Extract the hostname from a URL, returning None on failure."""
     try:
-        parsed = urlparse(url)
-        return parsed.hostname
+        return urlparse(url).hostname
     except Exception:
         return None
 
@@ -265,17 +122,6 @@ def _tokenize(text: str) -> set[str]:
     return words - _STOPWORDS
 
 
-def _jaccard_similarity(text_a: str, text_b: str) -> float:
-    """Compute Jaccard similarity between two texts after tokenization."""
-    tokens_a = _tokenize(text_a)
-    tokens_b = _tokenize(text_b)
-    if not tokens_a or not tokens_b:
-        return 0.0
-    intersection = tokens_a & tokens_b
-    union = tokens_a | tokens_b
-    return len(intersection) / len(union)
-
-
 def _item_tokens(item: ClassifiedItem) -> set[str]:
     """Return pre-tokenized token set for dedup comparison."""
     text = (item.item.title or "") + " " + (item.item.text or "")[:200]
@@ -286,22 +132,7 @@ def _tokens_similar(tokens_a: set[str], tokens_b: set[str]) -> bool:
     """Return True if two pre-tokenized sets exceed the Jaccard threshold."""
     if not tokens_a or not tokens_b:
         return False
-    intersection = tokens_a & tokens_b
-    union = tokens_a | tokens_b
-    return len(intersection) / len(union) >= _JACCARD_THRESHOLD
-
-
-def _is_duplicate_or_similar(
-    candidate: ClassifiedItem,
-    existing: list[ClassifiedItem],
-) -> bool:
-    """Check if a candidate item is a duplicate of any existing item.
-
-    Uses Jaccard similarity on title + first 200 chars of text.
-    Tokenizes the candidate once; existing items are tokenized on demand.
-    """
-    candidate_tokens = _item_tokens(candidate)
-    return any(_tokens_similar(candidate_tokens, _item_tokens(item)) for item in existing)
+    return len(tokens_a & tokens_b) / len(tokens_a | tokens_b) >= _JACCARD_THRESHOLD
 
 
 # ---------------------------------------------------------------------------
@@ -335,10 +166,10 @@ class CredibilityValidator(BaseValidator):
         if not items:
             return items
 
-        # Score credibility for all items
-        scored = await self._validate_batch(items)
-        # Filter noise and deduplicate
-        filtered = self._filter_noise(scored)
+        trusted_domains = settings.trusted_news_domains_list
+        for item in items:
+            self._score_item(item, trusted_domains)
+        filtered = self._filter_noise(items)
 
         logger.info(
             "validation_complete",
@@ -348,51 +179,25 @@ class CredibilityValidator(BaseValidator):
         )
         return filtered
 
-    async def _validate_batch(
-        self,
-        items: list[ClassifiedItem],
-    ) -> list[ClassifiedItem]:
-        """Score credibility for all items (flat loop — no real I/O to await)."""
-        settings = get_settings()
-        trusted_domains = settings.trusted_news_domains_list
-        for item in items:
-            self._score_item(item, trusted_domains)
-        return items
-
-    async def _validate_item(self, item: ClassifiedItem) -> ClassifiedItem:
-        """Compute credibility score for a single item (used in tests)."""
-        settings = get_settings()
-        self._score_item(item, settings.trusted_news_domains_list)
-        return item
-
     def _score_item(
         self,
         item: ClassifiedItem,
         trusted_domains: list[str],
     ) -> None:
         """Compute and assign credibility score for a single item in-place."""
-        score = 0.0
-
         # 1. Source credibility weight
-        source = item.item.source.lower()
-        score += _SOURCE_CREDIBILITY.get(source, 0.05)
+        score = _SOURCE_CREDIBILITY.get(item.item.source.lower(), 0.05)
 
         # 2. Domain trust check
-        if item.item.url:
-            domain = _extract_domain(item.item.url)
-            if domain:
-                for trusted in trusted_domains:
-                    if domain == trusted or domain.endswith("." + trusted):
-                        score += 0.3
-                        break
+        domain = _extract_domain(item.item.url or "")
+        if domain and any(domain == t or domain.endswith("." + t) for t in trusted_domains):
+            score += 0.3
 
         # 3. Engagement score bonus
-        engagement = _score_engagement(item)
-        score += engagement * 0.2  # Scale engagement contribution
+        score += _score_engagement(item) * 0.2
 
         # 4. Tone analysis
-        tone_adjustment = _analyze_news_tone(item)
-        score += tone_adjustment
+        score += _analyze_news_tone(item)
 
         # Clamp to [0.0, 1.0]
         item.credibility_score = max(0.0, min(1.0, score))

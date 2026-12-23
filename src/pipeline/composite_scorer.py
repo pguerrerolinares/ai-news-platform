@@ -65,18 +65,11 @@ def compute_velocity(
         age_days = max(_MIN_AGE_DAYS, (now - ref_date).total_seconds() / 86400)
         return score / age_days
 
-    if source == "huggingface" and metadata.get("type") == "daily_paper":
-        # HF papers: upvotes / hours since publication
-        if published_at is None:
-            return 0.0
-        age_hours = max(_MIN_AGE_HOURS, (now - published_at).total_seconds() / 3600)
-        return score / age_hours
-
-    if source == "huggingface":
+    if source == "huggingface" and metadata.get("type") != "daily_paper":
         # HF models: downloads field is already 24h velocity
         return float(score)
 
-    # HN, Reddit: score / hours since publication
+    # HN, Reddit, HF papers: score / hours since publication
     if published_at is None:
         return 0.0
     age_hours = max(_MIN_AGE_HOURS, (now - published_at).total_seconds() / 3600)
@@ -124,24 +117,25 @@ class CompositeScorer:
         age_hours = (now - published_at).total_seconds() / 3600
         return max(0.0, 1.0 - (age_hours / self._recency_window))
 
-    def score(self, item: ClassifiedItem, now: datetime | None = None) -> float:
-        """Compute composite score for a single classified item."""
+    def _composite(
+        self,
+        *,
+        source: str,
+        score: int | None,
+        topic: str,
+        relevance: float,
+        published_at: datetime | None,
+        source_created_at: datetime | None,
+        metadata: dict | None,
+        now: datetime | None,
+    ) -> float:
         if now is None:
             now = datetime.now(UTC)
 
-        ei = item.item  # ExtractedItem
-        relevance_norm = self._normalize_relevance(item.relevance_score)
-        recency = self._compute_recency(ei.published_at, now)
-        topic_weight = TOPIC_WEIGHTS.get(item.topic, DEFAULT_TOPIC_WEIGHT)
-
-        velocity = compute_velocity(
-            source=ei.source,
-            score=ei.score,
-            source_created_at=ei.source_created_at,
-            published_at=ei.published_at,
-            metadata=ei.metadata,
-            now=now,
-        )
+        relevance_norm = self._normalize_relevance(relevance)
+        recency = self._compute_recency(published_at, now)
+        topic_weight = TOPIC_WEIGHTS.get(topic, DEFAULT_TOPIC_WEIGHT)
+        velocity = compute_velocity(source, score, source_created_at, published_at, metadata, now)
 
         if velocity is None:
             # No velocity: Arxiv, RSS
@@ -151,47 +145,38 @@ class CompositeScorer:
                 + self._nv_w_top * topic_weight
             )
 
-        velocity_norm = self._normalize_velocity(velocity, ei.source, ei.metadata)
         return (
-            self._w_vel * velocity_norm
+            self._w_vel * self._normalize_velocity(velocity, source, metadata)
             + self._w_rel * relevance_norm
             + self._w_rec * recency
             + self._w_top * topic_weight
+        )
+
+    def score(self, item: ClassifiedItem, now: datetime | None = None) -> float:
+        """Compute composite score for a single classified item."""
+        ei = item.item  # ExtractedItem
+        return self._composite(
+            source=ei.source,
+            score=ei.score,
+            topic=item.topic,
+            relevance=item.relevance_score,
+            published_at=ei.published_at,
+            source_created_at=ei.source_created_at,
+            metadata=ei.metadata,
+            now=now,
         )
 
     def score_newsitem(self, item: object, now: datetime | None = None) -> float:
         """Rescore a persisted NewsItem with current time."""
-        if now is None:
-            now = datetime.now(UTC)
-
-        relevance_norm = self._normalize_relevance(getattr(item, "relevance_score", None) or 0.0)
-        recency = self._compute_recency(getattr(item, "published_at", None), now)
-        topic_weight = TOPIC_WEIGHTS.get(getattr(item, "topic", None) or "", DEFAULT_TOPIC_WEIGHT)
-
-        velocity = compute_velocity(
+        return self._composite(
             source=getattr(item, "source", ""),
             score=getattr(item, "score", None),
-            source_created_at=getattr(item, "source_created_at", None),
+            topic=getattr(item, "topic", None) or "",
+            relevance=getattr(item, "relevance_score", None) or 0.0,
             published_at=getattr(item, "published_at", None),
+            source_created_at=getattr(item, "source_created_at", None),
             metadata=getattr(item, "metadata_", None),
             now=now,
-        )
-
-        if velocity is None:
-            return (
-                self._nv_w_rel * relevance_norm
-                + self._nv_w_rec * recency
-                + self._nv_w_top * topic_weight
-            )
-
-        velocity_norm = self._normalize_velocity(
-            velocity, getattr(item, "source", ""), getattr(item, "metadata_", None)
-        )
-        return (
-            self._w_vel * velocity_norm
-            + self._w_rel * relevance_norm
-            + self._w_rec * recency
-            + self._w_top * topic_weight
         )
 
     def score_batch(self, items: list[ClassifiedItem]) -> list[ClassifiedItem]:

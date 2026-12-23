@@ -69,9 +69,6 @@ def deduplicate_events(items: list[ClassifiedItem]) -> list[ClassifiedItem]:
     picks the best item per group (highest score + relevance), marks
     it as trending with priority boost.
     """
-    if not items:
-        return []
-
     # Group items by topic
     by_topic: dict[str, list[ClassifiedItem]] = {}
     for ci in items:
@@ -80,27 +77,17 @@ def deduplicate_events(items: list[ClassifiedItem]) -> list[ClassifiedItem]:
     results: list[ClassifiedItem] = []
 
     for topic, topic_items in by_topic.items():
-        if len(topic_items) <= 1:
-            results.extend(topic_items)
-            continue
-
         if len(topic_items) > 100:
             logger.warning("event_dedup_topic_too_large", topic=topic, count=len(topic_items))
             results.extend(topic_items)
             continue
 
         groups = _group_by_similarity(topic_items)
-        deduped_count = 0
+        for group in groups:
+            members = [topic_items[idx] for idx in group]
+            results.append(members[0] if len(members) == 1 else _pick_winner(members))
 
-        for group_indices in groups:
-            group_items = [topic_items[idx] for idx in group_indices]
-            if len(group_items) == 1:
-                results.append(group_items[0])
-            else:
-                winner = _pick_winner(group_items)
-                results.append(winner)
-                deduped_count += len(group_items) - 1
-
+        deduped_count = len(topic_items) - len(groups)
         if deduped_count > 0:
             logger.info(
                 "event_dedup_fuzzy",
