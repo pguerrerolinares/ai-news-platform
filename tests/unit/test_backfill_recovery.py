@@ -9,6 +9,7 @@ import pytest
 from src.extractors.base import ExtractedItem
 from src.pipeline.backfill import recovery
 from src.pipeline.backfill.extractors import RawItem
+from src.pipeline.stages.seen_filter import filter_similar_titles
 
 
 class TestInWindow:
@@ -163,13 +164,13 @@ class TestEstimateLlmCost:
 
 
 class TestFilterSimilarTitles:
-    """Mirrors seen_filter Pass 2: cross-source dedup by title similarity."""
+    """seen_filter Pass 2, reused by the recovery: cross-source dedup by title similarity."""
 
     def _item(self, title: str) -> ExtractedItem:
         return ExtractedItem(title=title, source="hackernews", url=f"https://x.com/{title}")
 
     def test_identical_title_is_dropped(self) -> None:
-        kept, dropped = recovery.filter_similar_titles(
+        kept, dropped = filter_similar_titles(
             [self._item("DeepSeek v4.1 Flash released")], ["deepseek v4.1 flash released"]
         )
         assert kept == []
@@ -177,18 +178,18 @@ class TestFilterSimilarTitles:
 
     def test_different_title_is_kept(self) -> None:
         item = self._item("Cognition launches SWE-2 model")
-        kept, dropped = recovery.filter_similar_titles([item], ["deepseek v4.1 flash released"])
+        kept, dropped = filter_similar_titles([item], ["deepseek v4.1 flash released"])
         assert kept == [item]
         assert dropped == 0
 
     def test_empty_stored_titles_keeps_everything(self) -> None:
         items = [self._item("A new model"), self._item("Another tool")]
-        kept, dropped = recovery.filter_similar_titles(items, [])
+        kept, dropped = filter_similar_titles(items, [])
         assert kept == items
         assert dropped == 0
 
     def test_comparison_is_case_insensitive(self) -> None:
-        kept, dropped = recovery.filter_similar_titles(
+        kept, dropped = filter_similar_titles(
             [self._item("OPENAI RELEASES GPT-LIVE-1 IN THE API")],
             ["openai releases gpt-live-1 in the api"],
         )

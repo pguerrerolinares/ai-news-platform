@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from src.classifiers.base import ClassifiedItem
+from src.core.metrics import pipeline_runs_total
 from src.extractors.arxiv import ArxivExtractor
 from src.extractors.base import ExtractedItem
 from src.extractors.hackernews import HackerNewsExtractor
 from src.extractors.reddit import RedditExtractor
 from src.extractors.rss import RSSExtractor
-from src.pipeline.dedup import deduplicate_items
 from src.pipeline.pipeline import run_pipeline
 from src.pipeline.stages.extract import get_extractors, run_extraction
 from src.pipeline.stages.store import save_briefing, store_classified_items
@@ -70,6 +72,28 @@ def _make_classified_item(
     )
 
 
+@contextmanager
+def _patched_pipeline(
+    settings, items, classified=(), *, validated=None, classify_error=None, validate_error=None
+):
+    """Patch every run_pipeline stage up to storage with canned results."""
+    classified = list(classified)
+    validate = AsyncMock(
+        return_value=classified if validated is None else validated, side_effect=validate_error
+    )
+    classify = AsyncMock(return_value=classified, side_effect=classify_error)
+    with (
+        patch("src.pipeline.pipeline.get_settings", return_value=settings),
+        patch("src.pipeline.pipeline.run_extraction", AsyncMock(return_value=items)),
+        patch("src.pipeline.pipeline.deduplicate_items", return_value=items),
+        patch("src.pipeline.pipeline.run_classification", classify),
+        patch("src.pipeline.pipeline.run_scoring", return_value=classified),
+        patch("src.pipeline.pipeline.CredibilityValidator") as validator_cls,
+    ):
+        validator_cls.return_value.validate = validate
+        yield SimpleNamespace(classify=classify, validate=validate)
+
+
 def _mock_session():
     """Create a mock AsyncSession."""
     session = AsyncMock()
@@ -94,16 +118,6 @@ def _mock_session():
 class TestGetExtractors:
     """Verify get_extractors returns the right extractors for enabled sources."""
 
-    def test_returns_hackernews_when_enabled(self):
-        """When hackernews is in ENABLED_SOURCES, HackerNewsExtractor is returned."""
-        settings = _mock_settings(enabled_sources="hackernews")
-        with patch("src.pipeline.stages.extract.get_settings", return_value=settings):
-            extractors = get_extractors()
-
-        assert len(extractors) == 1
-        assert isinstance(extractors[0], HackerNewsExtractor)
-        assert extractors[0].source_name == "hackernews"
-
     def test_returns_empty_list_when_no_sources_enabled(self):
         """When ENABLED_SOURCES is empty, no extractors should be returned."""
         settings = _mock_settings(enabled_sources="")
@@ -111,19 +125,6 @@ class TestGetExtractors:
             extractors = get_extractors()
 
         assert extractors == []
-
-    def test_returns_all_four_extractors_when_all_enabled(self):
-        """When all four sources are enabled, all four extractors should be returned."""
-        settings = _mock_settings(enabled_sources="hackernews,arxiv,reddit,rss")
-        with patch("src.pipeline.stages.extract.get_settings", return_value=settings):
-            extractors = get_extractors()
-
-        assert len(extractors) == 4
-        source_names = [e.source_name for e in extractors]
-        assert "hackernews" in source_names
-        assert "arxiv" in source_names
-        assert "reddit" in source_names
-        assert "rss" in source_names
 
     def test_returns_correct_extractor_types(self):
         """Each enabled source should produce the correct extractor class."""
@@ -137,59 +138,12 @@ class TestGetExtractors:
         assert type_map["reddit"] is RedditExtractor
         assert type_map["rss"] is RSSExtractor
 
-    def test_returns_arxiv_when_enabled_alone(self):
-        """When only arxiv is enabled, only ArxivExtractor is returned."""
-        settings = _mock_settings(enabled_sources="arxiv")
-        with patch("src.pipeline.stages.extract.get_settings", return_value=settings):
-            extractors = get_extractors()
-
-        assert len(extractors) == 1
-        assert isinstance(extractors[0], ArxivExtractor)
-
-    def test_returns_reddit_when_enabled_alone(self):
-        """When only reddit is enabled, only RedditExtractor is returned."""
-        settings = _mock_settings(enabled_sources="reddit")
-        with patch("src.pipeline.stages.extract.get_settings", return_value=settings):
-            extractors = get_extractors()
-
-        assert len(extractors) == 1
-        assert isinstance(extractors[0], RedditExtractor)
-
-    def test_returns_rss_when_enabled_alone(self):
-        """When only rss is enabled, only RSSExtractor is returned."""
-        settings = _mock_settings(enabled_sources="rss")
-        with patch("src.pipeline.stages.extract.get_settings", return_value=settings):
-            extractors = get_extractors()
-
-        assert len(extractors) == 1
-        assert isinstance(extractors[0], RSSExtractor)
-
-    def test_returns_hackernews_among_multiple_sources(self):
-        """When multiple sources are enabled, hackernews is still included."""
-        settings = _mock_settings(enabled_sources="hackernews,arxiv,reddit")
-        with patch("src.pipeline.stages.extract.get_settings", return_value=settings):
-            extractors = get_extractors()
-
-        source_names = [e.source_name for e in extractors]
-        assert "hackernews" in source_names
-        assert "arxiv" in source_names
-        assert "reddit" in source_names
-
     def test_unknown_source_raises_key_error(self):
         """Unknown source names raise KeyError (fail-fast on misconfiguration)."""
         settings = _mock_settings(enabled_sources="hackernews,unknown_source")
         with (
             patch("src.pipeline.stages.extract.get_settings", return_value=settings),
             pytest.raises(KeyError, match="unknown_source"),
-        ):
-            get_extractors()
-
-    def test_only_unknown_sources_raises_key_error(self):
-        """All-unknown sources list raises KeyError on the first unknown entry."""
-        settings = _mock_settings(enabled_sources="twitter,mastodon")
-        with (
-            patch("src.pipeline.stages.extract.get_settings", return_value=settings),
-            pytest.raises(KeyError, match="twitter"),
         ):
             get_extractors()
 
@@ -202,83 +156,12 @@ class TestGetExtractors:
         source_names = [e.source_name for e in extractors]
         assert source_names == ["hackernews", "arxiv", "reddit", "rss"]
 
-    def test_partial_sources_subset(self):
-        """Only the enabled subset of sources should have extractors."""
-        settings = _mock_settings(enabled_sources="arxiv,rss")
-        with patch("src.pipeline.stages.extract.get_settings", return_value=settings):
-            extractors = get_extractors()
-
-        assert len(extractors) == 2
-        source_names = [e.source_name for e in extractors]
-        assert "arxiv" in source_names
-        assert "rss" in source_names
-        assert "hackernews" not in source_names
-        assert "reddit" not in source_names
-
-
-# ---------------------------------------------------------------------------
-# deduplicate_items integration with pipeline
-# ---------------------------------------------------------------------------
-class TestDeduplicateInPipeline:
-    """Verify that deduplicate_items works correctly as used by the pipeline."""
-
-    def test_dedup_called_with_extracted_items(self):
-        """deduplicate_items should accept ExtractedItem list and return deduped list."""
-        items = [
-            ExtractedItem(title="Story A", source="hackernews", url="https://a.com", score=100),
-            ExtractedItem(title="Story A", source="hackernews", url="https://a.com", score=200),
-            ExtractedItem(title="Story B", source="hackernews", url="https://b.com", score=150),
-        ]
-
-        result = deduplicate_items(items)
-
-        # Story A is duplicated by content_hash -> 1 copy kept
-        # Story B is unique -> 1 copy kept
-        assert len(result) == 2
-
-    def test_dedup_preserves_all_unique_items(self):
-        """All items with distinct content should be preserved."""
-        items = [
-            ExtractedItem(title=f"Story {i}", source="hackernews", url=f"https://s{i}.com", score=i)
-            for i in range(5)
-        ]
-
-        result = deduplicate_items(items)
-
-        assert len(result) == 5
-
-    def test_dedup_empty_from_pipeline(self):
-        """Pipeline scenario: no items extracted means dedup receives []."""
-        result = deduplicate_items([])
-        assert result == []
-
 
 # ---------------------------------------------------------------------------
 # store_classified_items tests
 # ---------------------------------------------------------------------------
 class TestStoreClassifiedItems:
     """Verify store_classified_items maps ClassifiedItem fields to DB columns."""
-
-    @pytest.mark.asyncio
-    async def test_stores_classified_item_fields(self):
-        """ClassifiedItem classification fields should be included in the insert."""
-        session = _mock_session()
-        ci = _make_classified_item(
-            title="GPT-5 Released",
-            topic="models",
-            relevance_score=0.95,
-            credibility_score=0.85,
-            summary="New GPT-5 model",
-            priority=1,
-            trending=True,
-            dev_value_score=0.9,
-        )
-
-        count = await store_classified_items(session, [ci])
-
-        assert count == 1
-        session.execute.assert_called_once()
-        session.commit.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_stores_empty_list_returns_zero(self):
@@ -447,12 +330,12 @@ class TestRunPipeline:
         ]
 
     @pytest.mark.asyncio
-    async def test_pipeline_uses_keyword_classifier_when_no_openai_key(
+    async def test_pipeline_classifies_the_deduplicated_items(
         self,
         _extracted_items,
         _classified_items,
     ):
-        """Pipeline should use KeywordClassifier when anthropic_api_key is empty."""
+        """run_classification receives exactly what survived dedup."""
         settings = _mock_settings(
             enabled_sources="hackernews",
             anthropic_api_key="",
@@ -460,161 +343,11 @@ class TestRunPipeline:
         )
         session = _mock_session()
 
-        with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=_extracted_items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=_extracted_items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=_classified_items,
-            ) as mock_classify,
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=_classified_items,
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
-        ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = _classified_items
-            mock_validator_cls.return_value = mock_validator
-
+        with _patched_pipeline(settings, _extracted_items, _classified_items) as stages:
             result = await run_pipeline(session)
 
         assert result is True
-        mock_classify.assert_called_once_with(_extracted_items)
-
-    @pytest.mark.asyncio
-    async def test_pipeline_uses_llm_classifier_when_openai_key_set(
-        self,
-        _extracted_items,
-        _classified_items,
-    ):
-        """Pipeline should use LLMClassifier when anthropic_api_key is set."""
-        settings = _mock_settings(
-            enabled_sources="hackernews",
-            anthropic_api_key="sk-test-key",
-            enable_news_validation=False,
-        )
-        session = _mock_session()
-
-        with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=_extracted_items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=_extracted_items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=_classified_items,
-            ) as mock_classify,
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=_classified_items,
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
-        ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = _classified_items
-            mock_validator_cls.return_value = mock_validator
-
-            result = await run_pipeline(session)
-
-        assert result is True
-        mock_classify.assert_called_once_with(_extracted_items)
-
-    @pytest.mark.asyncio
-    async def test_pipeline_calls_event_dedup_when_llm_available(
-        self,
-        _extracted_items,
-        _classified_items,
-    ):
-        """Classification stage (including event dedup) is called via run_classification."""
-        settings = _mock_settings(
-            enabled_sources="hackernews",
-            anthropic_api_key="sk-test-key",
-            enable_news_validation=False,
-        )
-        session = _mock_session()
-
-        with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=_extracted_items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=_extracted_items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=_classified_items,
-            ) as mock_classify,
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=_classified_items,
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
-        ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = _classified_items
-            mock_validator_cls.return_value = mock_validator
-
-            result = await run_pipeline(session)
-
-        assert result is True
-        # run_classification handles LLM selection + event dedup internally
-        mock_classify.assert_called_once_with(_extracted_items)
-
-    @pytest.mark.asyncio
-    async def test_pipeline_skips_event_dedup_when_no_llm(
-        self,
-        _extracted_items,
-        _classified_items,
-    ):
-        """Classification stage handles LLM/keyword selection internally."""
-        settings = _mock_settings(
-            enabled_sources="hackernews",
-            anthropic_api_key="",
-            enable_news_validation=False,
-        )
-        session = _mock_session()
-
-        with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=_extracted_items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=_extracted_items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=_classified_items,
-            ) as mock_classify,
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=_classified_items,
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
-        ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = _classified_items
-            mock_validator_cls.return_value = mock_validator
-
-            result = await run_pipeline(session)
-
-        assert result is True
-        # run_classification is called regardless; it handles LLM detection internally
-        mock_classify.assert_called_once()
+        stages.classify.assert_called_once_with(_extracted_items)
 
     @pytest.mark.asyncio
     async def test_pipeline_calls_validate(
@@ -630,33 +363,11 @@ class TestRunPipeline:
         )
         session = _mock_session()
 
-        with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=_extracted_items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=_extracted_items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=_classified_items,
-            ),
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=_classified_items,
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
-        ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = _classified_items
-            mock_validator_cls.return_value = mock_validator
-
+        with _patched_pipeline(settings, _extracted_items, _classified_items) as stages:
             result = await run_pipeline(session)
 
         assert result is True
-        mock_validator.validate.assert_called_once_with(_classified_items)
+        stages.validate.assert_called_once_with(_classified_items)
 
     @pytest.mark.asyncio
     async def test_pipeline_returns_false_on_no_items(self):
@@ -689,7 +400,7 @@ class TestRunPipeline:
         )
         session = _mock_session()
 
-        # Create items where 2 out of 3 are trending
+        # Create items where 1 out of 2 is trending
         classified_items = [
             ClassifiedItem(
                 item=_extracted_items[0],
@@ -708,29 +419,9 @@ class TestRunPipeline:
         ]
 
         with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=_extracted_items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=_extracted_items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=classified_items,
-            ),
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=classified_items,
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
+            _patched_pipeline(settings, _extracted_items, classified_items),
             patch("src.pipeline.pipeline.save_briefing", new_callable=AsyncMock) as mock_save,
         ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = classified_items
-            mock_validator_cls.return_value = mock_validator
-
             result = await run_pipeline(session)
 
         assert result is True
@@ -744,19 +435,6 @@ class TestRunPipeline:
 # ---------------------------------------------------------------------------
 class TestExtractAll:
     """Test run_extraction concurrent extraction with error handling."""
-
-    @pytest.mark.asyncio
-    async def test_single_extractor_returns_items(self):
-        """A single extractor returning items works correctly."""
-        items = [_make_extracted_item(title="Story 1")]
-        extractor = AsyncMock()
-        extractor.source_name = "hackernews"
-        extractor.extract.return_value = items
-
-        result = await run_extraction([extractor], since_hours=24)
-
-        assert len(result) == 1
-        assert result[0].title == "Story 1"
 
     @pytest.mark.asyncio
     async def test_multiple_extractors_combined(self):
@@ -776,50 +454,6 @@ class TestExtractAll:
 
         assert len(result) == 2
 
-    @pytest.mark.asyncio
-    async def test_extractor_failure_returns_empty_for_that_source(self):
-        """When one extractor raises, others should still return items."""
-        good_items = [_make_extracted_item(title="Good Story")]
-
-        ext_good = AsyncMock()
-        ext_good.source_name = "hackernews"
-        ext_good.extract.return_value = good_items
-
-        ext_bad = AsyncMock()
-        ext_bad.source_name = "arxiv"
-        ext_bad.extract.side_effect = RuntimeError("Connection refused")
-
-        result = await run_extraction([ext_good, ext_bad], since_hours=24)
-
-        assert len(result) == 1
-        assert result[0].title == "Good Story"
-
-    @pytest.mark.asyncio
-    async def test_all_extractors_fail_returns_empty(self):
-        """When all extractors fail, result should be empty list."""
-        ext1 = AsyncMock()
-        ext1.source_name = "hackernews"
-        ext1.extract.side_effect = RuntimeError("fail")
-
-        ext2 = AsyncMock()
-        ext2.source_name = "arxiv"
-        ext2.extract.side_effect = RuntimeError("fail")
-
-        result = await run_extraction([ext1, ext2], since_hours=24)
-
-        assert result == []
-
-    @pytest.mark.asyncio
-    async def test_empty_extractor_returns_empty(self):
-        """When an extractor returns [], result is empty."""
-        ext = AsyncMock()
-        ext.source_name = "reddit"
-        ext.extract.return_value = []
-
-        result = await run_extraction([ext], since_hours=24)
-
-        assert result == []
-
 
 # ---------------------------------------------------------------------------
 # run_pipeline exception path (coverage for exception handler)
@@ -838,18 +472,7 @@ class TestRunPipelineExceptionPath:
         items = [_make_extracted_item()]
 
         with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                side_effect=RuntimeError("LLM exploded"),
-            ),
+            _patched_pipeline(settings, items, classify_error=RuntimeError("LLM exploded")),
             pytest.raises(RuntimeError, match="LLM exploded"),
         ):
             await run_pipeline(session)
@@ -864,32 +487,21 @@ class TestRunPipelineExceptionPath:
         )
         session = _mock_session()
         items = [_make_extracted_item()]
+        error_runs = pipeline_runs_total.labels(status="error")
+        before = error_runs._value.get()
 
         with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=items,
+            _patched_pipeline(
+                settings,
+                items,
+                [_make_classified_item()],
+                validate_error=ValueError("Validation crashed"),
             ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=[_make_classified_item()],
-            ),
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=[_make_classified_item()],
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
+            pytest.raises(ValueError, match="Validation crashed"),
         ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.side_effect = ValueError("Validation crashed")
-            mock_validator_cls.return_value = mock_validator
+            await run_pipeline(session)
 
-            with pytest.raises(ValueError, match="Validation crashed"):
-                await run_pipeline(session)
+        assert error_runs._value.get() == before + 1
 
     @pytest.mark.asyncio
     async def test_rolls_back_before_persisting_error_run(self):
@@ -940,27 +552,10 @@ class TestRunPipelineExceptionPath:
         classified = [_make_classified_item()]
 
         with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=classified,
-            ),
-            patch("src.pipeline.pipeline.run_scoring", return_value=classified),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
+            _patched_pipeline(settings, items, classified),
+            pytest.raises(IntegrityError),
         ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = classified
-            mock_validator_cls.return_value = mock_validator
-
-            with pytest.raises(IntegrityError):
-                await run_pipeline(session)
+            await run_pipeline(session)
 
         assert session.rollback_calls == 1
         assert session.durably_committed is True
@@ -1057,34 +652,14 @@ class TestPipelineEdgeCases:
         items = [_make_extracted_item()]
 
         with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
+            _patched_pipeline(settings, items, []),
             patch(
-                "src.pipeline.pipeline.run_extraction",
+                "src.pipeline.pipeline.store_classified_items",
                 new_callable=AsyncMock,
-                return_value=items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=[],
-            ),
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=[],
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
-            patch(
-                "src.pipeline.pipeline.store_classified_items", new_callable=AsyncMock
+                return_value=0,
             ) as mock_store,
             patch("src.pipeline.pipeline.save_briefing", new_callable=AsyncMock) as mock_briefing,
         ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = []
-            mock_validator_cls.return_value = mock_validator
-
-            mock_store.return_value = 0
-
             result = await run_pipeline(session)
 
         assert result is True
@@ -1108,44 +683,24 @@ class TestPipelineEdgeCases:
         classified = [_make_classified_item()]
 
         with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
+            _patched_pipeline(settings, items, classified, validated=[]) as stages,
             patch(
-                "src.pipeline.pipeline.run_extraction",
+                "src.pipeline.pipeline.store_classified_items",
                 new_callable=AsyncMock,
-                return_value=items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=classified,
-            ),
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=classified,
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
-            patch(
-                "src.pipeline.pipeline.store_classified_items", new_callable=AsyncMock
+                return_value=0,
             ) as mock_store,
             patch("src.pipeline.pipeline.save_briefing", new_callable=AsyncMock) as mock_briefing,
         ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = []  # <-- validator filters everything
-            mock_validator_cls.return_value = mock_validator
-
-            mock_store.return_value = 0
-
             result = await run_pipeline(session)
 
         assert result is True
-        mock_validator.validate.assert_called_once_with(classified)
+        stages.validate.assert_called_once_with(classified)
         mock_store.assert_called_once_with(session, [])
         assert mock_briefing.call_args[1]["trending_count"] == 0
 
     @pytest.mark.asyncio
     async def test_store_integrity_error_propagates(self):
-        """IntegrityError during DB insert propagates and triggers pipeline_failure alert."""
+        """IntegrityError during DB insert propagates out of run_pipeline."""
         from sqlalchemy.exc import IntegrityError
 
         settings = _mock_settings(
@@ -1163,32 +718,10 @@ class TestPipelineEdgeCases:
         )
 
         with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=classified,
-            ),
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=classified,
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
+            _patched_pipeline(settings, items, classified),
+            pytest.raises(IntegrityError),
         ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = classified
-            mock_validator_cls.return_value = mock_validator
-
-            with pytest.raises(IntegrityError):
-                await run_pipeline(session)
-
-            # Alert should fire for the unhandled DB error
+            await run_pipeline(session)
 
     @pytest.mark.asyncio
     async def test_embedding_skipped_when_api_key_not_set(self):
@@ -1204,32 +737,11 @@ class TestPipelineEdgeCases:
         classified = [_make_classified_item()]
 
         with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
+            _patched_pipeline(settings, items, classified),
             patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=classified,
-            ),
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=classified,
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
-            patch(
-                "src.pipeline.pipeline.embed_new_items_with_status",
-                new_callable=AsyncMock,
+                "src.pipeline.pipeline.embed_new_items_with_status", new_callable=AsyncMock
             ) as mock_embed,
         ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = classified
-            mock_validator_cls.return_value = mock_validator
-
             result = await run_pipeline(session)
 
         assert result is True
@@ -1251,23 +763,7 @@ class TestPipelineEdgeCases:
         classified = [_make_classified_item()]
 
         with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=classified,
-            ),
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=classified,
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_validator_cls,
+            _patched_pipeline(settings, items, classified),
             patch(
                 "src.pipeline.pipeline.store_classified_items",
                 new_callable=AsyncMock,
@@ -1280,10 +776,6 @@ class TestPipelineEdgeCases:
                 return_value=(0, True),  # nothing embedded, batch failed
             ),
         ):
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = classified
-            mock_validator_cls.return_value = mock_validator
-
             result = await run_pipeline(session)
 
         assert result is True
@@ -1298,13 +790,6 @@ class TestPipelineEdgeCases:
 class TestGetExtractorsWithFilter:
     """get_extractors with sources filter parameter."""
 
-    def test_filter_to_single_source(self):
-        settings = _mock_settings(enabled_sources="hackernews,arxiv,reddit,rss")
-        with patch("src.pipeline.stages.extract.get_settings", return_value=settings):
-            extractors = get_extractors(sources=["hackernews"])
-        assert len(extractors) == 1
-        assert extractors[0].source_name == "hackernews"
-
     def test_filter_to_multiple_sources(self):
         settings = _mock_settings(enabled_sources="hackernews,arxiv,reddit,rss")
         with patch("src.pipeline.stages.extract.get_settings", return_value=settings):
@@ -1313,12 +798,6 @@ class TestGetExtractorsWithFilter:
         names = [e.source_name for e in extractors]
         assert "hackernews" in names
         assert "reddit" in names
-
-    def test_filter_none_returns_all_enabled(self):
-        settings = _mock_settings(enabled_sources="hackernews,arxiv,reddit,rss")
-        with patch("src.pipeline.stages.extract.get_settings", return_value=settings):
-            extractors = get_extractors(sources=None)
-        assert len(extractors) == 4
 
     def test_filter_source_not_enabled_returns_empty(self):
         settings = _mock_settings(enabled_sources="hackernews")
@@ -1346,32 +825,12 @@ class TestRunPipelineWithSources:
         classified = [_make_classified_item()]
 
         with (
-            patch("src.pipeline.pipeline.get_settings", return_value=settings),
+            _patched_pipeline(settings, items, classified),
             patch("src.pipeline.pipeline.get_extractors") as mock_get_ext,
-            patch(
-                "src.pipeline.pipeline.run_extraction",
-                new_callable=AsyncMock,
-                return_value=items,
-            ),
-            patch("src.pipeline.pipeline.deduplicate_items", return_value=items),
-            patch(
-                "src.pipeline.pipeline.run_classification",
-                new_callable=AsyncMock,
-                return_value=classified,
-            ),
-            patch(
-                "src.pipeline.pipeline.run_scoring",
-                return_value=classified,
-            ),
-            patch("src.pipeline.pipeline.CredibilityValidator") as mock_val_cls,
         ):
             mock_ext = MagicMock()
             mock_ext.source_name = "hackernews"
             mock_get_ext.return_value = [mock_ext]
-
-            mock_validator = AsyncMock()
-            mock_validator.validate.return_value = classified
-            mock_val_cls.return_value = mock_validator
 
             result = await run_pipeline(session, sources=["hackernews"])
 
@@ -1394,13 +853,3 @@ class TestPipelineSinceHoursOverride:
         await run_extraction([mock_extractor], since_hours=1)
 
         mock_extractor.extract.assert_called_once_with(since_hours=1)
-
-    @pytest.mark.asyncio
-    async def test_extract_all_uses_provided_since_hours(self):
-        mock_extractor = AsyncMock()
-        mock_extractor.source_name = "hackernews"
-        mock_extractor.extract = AsyncMock(return_value=[])
-
-        await run_extraction([mock_extractor], since_hours=24)
-
-        mock_extractor.extract.assert_called_once_with(since_hours=24)

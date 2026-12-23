@@ -26,9 +26,11 @@ from src.core.config import Settings, get_settings
 from src.core.database import get_session_factory
 from src.extractors.base import ExtractedItem
 from src.pipeline.backfill import recovery
+from src.pipeline.backfill.cost_tracker import INPUT_PRICE_PER_M, OUTPUT_PRICE_PER_M
 from src.pipeline.dedup import deduplicate_items
 from src.pipeline.stages.classify import run_classification
 from src.pipeline.stages.score import run_scoring
+from src.pipeline.stages.seen_filter import filter_similar_titles
 from src.pipeline.stages.store import embed_new_items, store_classified_items
 from src.pipeline.validation import validate_extracted_item
 from src.validators.credibility import CredibilityValidator
@@ -75,7 +77,7 @@ async def run(args: argparse.Namespace) -> None:
     for source, items in per_source_extracted.items():
         new_items, already = recovery.filter_new(items, existing_content, existing_url)
         new_items = deduplicate_items(new_items)
-        new_items, similar = recovery.filter_similar_titles(new_items, stored_titles)
+        new_items, similar = filter_similar_titles(new_items, stored_titles)
         valid_items = [
             i for i in new_items if not validate_extracted_item({"title": i.title, "url": i.url})
         ]
@@ -90,8 +92,8 @@ async def run(args: argparse.Namespace) -> None:
     est_cost = recovery.estimate_llm_cost_usd(total_to_llm)
     print(f"\nTotal items to send to LLM (ambiguous, 1-2 keyword matches): {total_to_llm}")
     print(
-        f"Estimated LLM cost (claude-haiku-5-5, ${recovery.INPUT_PRICE_PER_M}/"
-        f"${recovery.OUTPUT_PRICE_PER_M} per 1M in/out tokens): ${est_cost:.4f} "
+        f"Estimated LLM cost (claude-haiku-5-5, ${INPUT_PRICE_PER_M}/"
+        f"${OUTPUT_PRICE_PER_M} per 1M in/out tokens): ${est_cost:.4f} "
         "(pre-flight estimate; spend is not metered during the run)"
     )
 

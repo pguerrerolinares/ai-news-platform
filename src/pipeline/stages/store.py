@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.classifiers.base import ClassifiedItem
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import items_stored_total
+from src.core.metrics import embedding_failures_total, items_stored_total
 from src.core.models import DailyBriefing, ItemEmbedding, NewsItem
 from src.rag.embeddings import EmbeddingService
 
@@ -192,9 +192,8 @@ async def embed_new_items(
     """Generate embeddings for items that don't have one yet.
 
     Thin wrapper over :func:`embed_new_items_with_status` that keeps the
-    original ``int`` return type. Signature is public API used by
-    ``scripts/recover_outage.py`` (parallel branch) and ``scripts/backfill.py``
-    -- kept unchanged on purpose. Callers that need to tell "nothing to
+    ``int`` return type used by ``scripts/recover_outage.py`` and
+    ``scripts/backfill.py``. Callers that need to tell "nothing to
     embed" apart from "the batch failed" (e.g. to mark a pipeline run
     ``degraded``, see #9) should call ``embed_new_items_with_status`` instead.
     """
@@ -258,8 +257,6 @@ async def embed_new_items_with_status(
         return len(items), False
 
     except Exception as exc:
-        from src.core.metrics import embedding_failures_total
-
         embedding_failures_total.inc()
         logger.error("embed_items_failed", error=str(exc), item_count=len(items))
         await session.rollback()

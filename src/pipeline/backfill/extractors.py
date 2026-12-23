@@ -173,11 +173,9 @@ class HistoricalGitHubExtractor:
         self,
         min_stars: int = 200,
         queries: list[str] | None = None,
-        token: str = "",  # nosec B107
     ) -> None:
         self.min_stars = min_stars
         self.queries = queries or ["AI", "LLM", "machine-learning", "generative-AI"]
-        self.token = token
 
     async def fetch_month(
         self,
@@ -226,7 +224,7 @@ class HistoricalGitHubExtractor:
                             source="github",
                             source_id=full_name,
                             raw_json=repo,
-                            title=repo.get("full_name", ""),
+                            title=full_name,
                             score=repo.get("stargazers_count", 0),
                             published_at=pushed,
                         )

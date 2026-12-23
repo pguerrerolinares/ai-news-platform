@@ -25,22 +25,20 @@ from src.extractors.base import ExtractedItem
 logger = get_logger(__name__)
 
 
-def _title_filter_sync(
-    candidates: list[ExtractedItem],
-    recent_titles: list[str],
-    threshold: float,
+def filter_similar_titles(
+    items: list[ExtractedItem],
+    stored_titles: list[str],
 ) -> tuple[list[ExtractedItem], int]:
-    """Pure-CPU title-similarity loop; safe to run in a thread pool."""
-    after_title: list[ExtractedItem] = []
-    title_filtered = 0
-    for item in candidates:
-        item_title = item.title.lower()
-        is_duplicate = any(title_similarity(item_title, rt) >= threshold for rt in recent_titles)
-        if is_duplicate:
-            title_filtered += 1
-        else:
-            after_title.append(item)
-    return after_title, title_filtered
+    """Drop items whose title is similar to a stored (lowercased) one.
+
+    Returns ``(kept, dropped_count)``. Pure CPU; safe to run in a thread pool.
+    """
+    kept: list[ExtractedItem] = []
+    for item in items:
+        title = item.title.lower()
+        if not any(title_similarity(title, t) >= TITLE_SIMILARITY_THRESHOLD for t in stored_titles):
+            kept.append(item)
+    return kept, len(items) - len(kept)
 
 
 async def filter_already_seen(
@@ -110,37 +108,27 @@ async def filter_already_seen(
     if url_filtered > 0:
         items_filtered_total.labels(reason="url_dedup").inc(url_filtered)
 
-    if not candidates:
-        if url_filtered > 0 or content_updated > 0:
-            logger.info(
-                "seen_filter_applied",
-                input_count=len(items),
-                url_filtered=url_filtered,
-                content_updated=content_updated,
-                title_filtered=0,
-                window_days=window_days,
-            )
-        return content_updates
+    after_title: list[ExtractedItem] = []
+    title_filtered = 0
+    if candidates:
+        # --- Pass 2: Title similarity (cross-source event dedup) ---
+        # Limit to most recent titles to bound O(N*M) comparison cost
+        stmt = (
+            select(NewsItem.title)
+            .where(NewsItem.created_at >= cutoff)
+            .order_by(NewsItem.created_at.desc())
+            .limit(2000)
+        )
+        result = await session.execute(stmt)
+        recent_titles = [t.lower() for t in result.scalars().all()]
 
-    # --- Pass 2: Title similarity (cross-source event dedup) ---
-    # Limit to most recent titles to bound O(N*M) comparison cost
-    stmt = (
-        select(NewsItem.title)
-        .where(NewsItem.created_at >= cutoff)
-        .order_by(NewsItem.created_at.desc())
-        .limit(2000)
-    )
-    result = await session.execute(stmt)
-    recent_titles = [t.lower() for t in result.scalars().all()]
-
-    after_title, title_filtered = await asyncio.to_thread(
-        _title_filter_sync, candidates, recent_titles, TITLE_SIMILARITY_THRESHOLD
-    )
+        after_title, title_filtered = await asyncio.to_thread(
+            filter_similar_titles, candidates, recent_titles
+        )
     if title_filtered > 0:
         items_filtered_total.labels(reason="title_similarity").inc(title_filtered)
 
-    total_filtered = url_filtered + title_filtered
-    if total_filtered > 0 or content_updated > 0:
+    if url_filtered or title_filtered or content_updated:
         logger.info(
             "seen_filter_applied",
             input_count=len(items),

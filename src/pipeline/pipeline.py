@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import get_settings
 from src.core.database import get_session_factory
-from src.core.logging import get_correlation_id, get_logger, set_correlation_id
+from src.core.logging import get_logger, set_correlation_id
 from src.core.metrics import (
     items_validated_total,
     items_validation_failed_total,
@@ -43,13 +44,7 @@ logger = get_logger(__name__)
 _INTERRUPTED_RUN_SAVE_TIMEOUT_SECONDS = 5.0
 
 
-async def _persist_interrupted_run(
-    *,
-    started_at: datetime,
-    duration_seconds: float,
-    sources_used: list[str],
-    correlation_id: str | None,
-) -> None:
+async def _persist_interrupted_run(run: PipelineRun) -> None:
     """Persist an ``interrupted`` PipelineRun on a new, independent session.
 
     Called from run_pipeline's ``CancelledError`` handler, where the
@@ -58,15 +53,7 @@ async def _persist_interrupted_run(
     """
     factory = get_session_factory()
     async with factory() as new_session:
-        new_session.add(
-            PipelineRun(
-                started_at=started_at,
-                duration_seconds=duration_seconds,
-                status="interrupted",
-                sources=sources_used,
-                correlation_id=correlation_id,
-            )
-        )
+        new_session.add(run)
         await new_session.commit()
 
 
@@ -101,6 +88,19 @@ async def run_pipeline(
     sources_used: list[str] = []
     logger.info("pipeline_start", correlation_id=cid)
 
+    def elapsed() -> float:
+        return (datetime.now(tz=UTC) - start).total_seconds()
+
+    def build_run(status: str, duration: float, **stats: Any) -> PipelineRun:
+        return PipelineRun(
+            started_at=start,
+            duration_seconds=duration,
+            status=status,
+            sources=sources_used,
+            correlation_id=cid,
+            **stats,
+        )
+
     try:
         # 1. Extract
         extractors = get_extractors(sources=sources)
@@ -118,16 +118,7 @@ async def run_pipeline(
         if not all_items:
             logger.warning("pipeline_no_items")
             pipeline_runs_total.labels(status="empty").inc()
-            duration = (datetime.now(tz=UTC) - start).total_seconds()
-            session.add(
-                PipelineRun(
-                    started_at=start,
-                    duration_seconds=duration,
-                    status="empty",
-                    sources=sources_used,
-                    correlation_id=get_correlation_id(),
-                )
-            )
+            session.add(build_run("empty", elapsed()))
             await session.commit()
             return False
 
@@ -137,7 +128,6 @@ async def run_pipeline(
         items_after_dedup = len(unique_items)
 
         # 2.5. Filter already seen (persistent DB dedup)
-        before_seen = len(unique_items)
         unique_items = await filter_already_seen(session, unique_items)
         logger.info("pipeline_seen_filter", count=len(unique_items))
 
@@ -183,7 +173,7 @@ async def run_pipeline(
 
         # 8. Briefing
         trending_count = sum(1 for i in validated if i.trending)
-        duration = (datetime.now(tz=UTC) - start).total_seconds()
+        duration = elapsed()
         await save_briefing(
             session,
             items_extracted=items_extracted,
@@ -219,20 +209,16 @@ async def run_pipeline(
         )
 
         # Persist pipeline run stats
-        items_seen_filtered = before_seen - len(unique_items)
         session.add(
-            PipelineRun(
-                started_at=start,
-                duration_seconds=duration,
-                status=final_status,
-                sources=sources_used,
+            build_run(
+                final_status,
+                duration,
                 items_extracted=items_extracted,
                 items_after_dedup=items_after_dedup,
-                items_seen_filtered=items_seen_filtered,
+                items_seen_filtered=items_after_dedup - len(unique_items),
                 items_classified=len(classified),
                 items_validated=len(validated),
                 items_stored=items_stored,
-                correlation_id=get_correlation_id(),
             )
         )
         await session.commit()
@@ -245,17 +231,12 @@ async def run_pipeline(
         # session passed into run_pipeline may be mid-query, so persistence
         # uses its own short-lived session (#7) and this always re-raises:
         # cancellation must never look like a successful run.
-        duration = (datetime.now(tz=UTC) - start).total_seconds()
+        duration = elapsed()
         pipeline_runs_total.labels(status="interrupted").inc()
         logger.warning("pipeline_interrupted", duration_seconds=round(duration, 1))
         try:
             await asyncio.wait_for(
-                _persist_interrupted_run(
-                    started_at=start,
-                    duration_seconds=duration,
-                    sources_used=sources_used,
-                    correlation_id=get_correlation_id(),
-                ),
+                _persist_interrupted_run(build_run("interrupted", duration)),
                 timeout=_INTERRUPTED_RUN_SAVE_TIMEOUT_SECONDS,
             )
         except Exception:
@@ -263,7 +244,7 @@ async def run_pipeline(
         raise
 
     except Exception as exc:
-        duration = (datetime.now(tz=UTC) - start).total_seconds()
+        duration = elapsed()
         pipeline_runs_total.labels(status="error").inc()
         logger.error("pipeline_failed", error=str(exc), duration_seconds=round(duration, 1))
         try:
@@ -273,16 +254,7 @@ async def run_pipeline(
             # it's rolled back. Without this, the error PipelineRun below
             # silently fails to save too, and the run vanishes entirely (#4).
             await session.rollback()
-            session.add(
-                PipelineRun(
-                    started_at=start,
-                    duration_seconds=duration,
-                    status="error",
-                    sources=sources_used,
-                    error_message=str(exc)[:500],
-                    correlation_id=get_correlation_id(),
-                )
-            )
+            session.add(build_run("error", duration, error_message=str(exc)[:500]))
             await session.commit()
         except Exception:
             logger.warning("pipeline_run_save_failed", exc_info=True)

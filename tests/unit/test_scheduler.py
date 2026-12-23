@@ -8,6 +8,17 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 
+@pytest.fixture
+def mock_session():
+    """Session yielded by the scheduler's get_async_session()."""
+    session = AsyncMock()
+    session_cm = AsyncMock()
+    session_cm.__aenter__.return_value = session
+    session_cm.__aexit__.return_value = False
+    with patch("src.pipeline.scheduler.get_async_session", return_value=session_cm):
+        yield session
+
+
 class TestCreateScheduler:
     """Verify scheduler creation and job configuration."""
 
@@ -47,18 +58,10 @@ class TestRunScheduledPipeline:
     """Verify run_scheduled_pipeline creates session and runs pipeline."""
 
     @pytest.mark.asyncio
-    async def test_creates_session_and_runs_pipeline(self):
+    async def test_creates_session_and_runs_pipeline(self, mock_session):
         from src.pipeline.scheduler import run_scheduled_pipeline
 
-        mock_session = AsyncMock()
-        mock_session_cm = AsyncMock()
-        mock_session_cm.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session_cm.__aexit__ = AsyncMock(return_value=False)
-
-        with (
-            patch("src.pipeline.scheduler.get_async_session", return_value=mock_session_cm),
-            patch("src.pipeline.scheduler.run_pipeline", new_callable=AsyncMock) as mock_run,
-        ):
+        with patch("src.pipeline.scheduler.run_pipeline", new_callable=AsyncMock) as mock_run:
             await run_scheduled_pipeline(sources=["hackernews", "reddit"])
 
         from src.pipeline.scheduler import _circuit_breaker
@@ -71,21 +74,13 @@ class TestRunScheduledPipeline:
         )
 
     @pytest.mark.asyncio
-    async def test_catches_exceptions_and_logs(self):
+    async def test_catches_exceptions_and_logs(self, mock_session):
         from src.pipeline.scheduler import run_scheduled_pipeline
 
-        mock_session = AsyncMock()
-        mock_session_cm = AsyncMock()
-        mock_session_cm.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session_cm.__aexit__ = AsyncMock(return_value=False)
-
-        with (
-            patch("src.pipeline.scheduler.get_async_session", return_value=mock_session_cm),
-            patch(
-                "src.pipeline.scheduler.run_pipeline",
-                new_callable=AsyncMock,
-                side_effect=RuntimeError("DB down"),
-            ),
+        with patch(
+            "src.pipeline.scheduler.run_pipeline",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("DB down"),
         ):
             # Should NOT raise
             await run_scheduled_pipeline(sources=["hackernews"])
@@ -100,16 +95,10 @@ class TestRunScheduledPipelineCancellation:
     """
 
     @pytest.mark.asyncio
-    async def test_cancelled_error_not_recorded_as_source_failure(self):
+    async def test_cancelled_error_not_recorded_as_source_failure(self, mock_session):
         from src.pipeline.scheduler import _circuit_breaker, run_scheduled_pipeline
 
-        mock_session = AsyncMock()
-        mock_session_cm = AsyncMock()
-        mock_session_cm.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session_cm.__aexit__ = AsyncMock(return_value=False)
-
         with (
-            patch("src.pipeline.scheduler.get_async_session", return_value=mock_session_cm),
             patch(
                 "src.pipeline.scheduler.run_pipeline",
                 new_callable=AsyncMock,
@@ -127,18 +116,10 @@ class TestSchedulerSinceHours:
     """Verify scheduler passes per-tier since_hours to run_pipeline."""
 
     @pytest.mark.asyncio
-    async def test_run_scheduled_pipeline_passes_since_hours(self):
+    async def test_run_scheduled_pipeline_passes_since_hours(self, mock_session):
         from src.pipeline.scheduler import run_scheduled_pipeline
 
-        mock_session = AsyncMock()
-        mock_session_cm = AsyncMock()
-        mock_session_cm.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session_cm.__aexit__ = AsyncMock(return_value=False)
-
-        with (
-            patch("src.pipeline.scheduler.get_async_session", return_value=mock_session_cm),
-            patch("src.pipeline.scheduler.run_pipeline", new_callable=AsyncMock) as mock_run,
-        ):
+        with patch("src.pipeline.scheduler.run_pipeline", new_callable=AsyncMock) as mock_run:
             await run_scheduled_pipeline(sources=["hackernews", "reddit"], since_hours=1)
 
         from src.pipeline.scheduler import _circuit_breaker
@@ -162,7 +143,7 @@ class TestSchedulerDoesNotBlanketResetBreaker:
     """
 
     @pytest.mark.asyncio
-    async def test_success_does_not_reset_a_sibling_sources_failures(self):
+    async def test_success_does_not_reset_a_sibling_sources_failures(self, mock_session):
         from src.pipeline.scheduler import _circuit_breaker, run_scheduled_pipeline
 
         # Pre-existing failures for "reddit", below threshold, simulating a
@@ -170,18 +151,10 @@ class TestSchedulerDoesNotBlanketResetBreaker:
         _circuit_breaker.record_failure("reddit")
         _circuit_breaker.record_failure("reddit")
         try:
-            mock_session = AsyncMock()
-            mock_session_cm = AsyncMock()
-            mock_session_cm.__aenter__ = AsyncMock(return_value=mock_session)
-            mock_session_cm.__aexit__ = AsyncMock(return_value=False)
-
-            with (
-                patch("src.pipeline.scheduler.get_async_session", return_value=mock_session_cm),
-                patch(
-                    "src.pipeline.scheduler.run_pipeline",
-                    new_callable=AsyncMock,
-                    return_value=True,
-                ),
+            with patch(
+                "src.pipeline.scheduler.run_pipeline",
+                new_callable=AsyncMock,
+                return_value=True,
             ):
                 await run_scheduled_pipeline(sources=["hackernews", "reddit"])
 

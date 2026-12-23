@@ -21,7 +21,7 @@ from src.feed.variant_collapse import collapse_variants
 logger = get_logger(__name__)
 
 # Items with >= this many keyword matches skip LLM (high confidence)
-_HIGH_CONFIDENCE_THRESHOLD = 3
+HIGH_CONFIDENCE_THRESHOLD = 3
 
 
 @functools.cache
@@ -59,7 +59,7 @@ async def run_classification(items: list[ExtractedItem]) -> list[ClassifiedItem]
         for item in items:
             topic, relevance, match_count = classify_by_keywords(item)
 
-            if match_count >= _HIGH_CONFIDENCE_THRESHOLD:
+            if match_count >= HIGH_CONFIDENCE_THRESHOLD:
                 # High confidence: auto-accept with keyword classification
                 if topic and topic in enabled_topics and relevance >= min_relevance:
                     priority = _calculate_priority(item, relevance)
