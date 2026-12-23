@@ -15,13 +15,6 @@ import type { NewsItem } from '@/lib/types'
 import { IconSearch, IconRefresh } from '@tabler/icons-react'
 import { useDocumentTitle } from '@/hooks/use-document-title'
 
-const TOPICS = Object.keys(TOPIC_LABELS)
-const SORT_MAP: Record<string, string> = {
-  relevance: 'relevance',
-  date: 'date',
-  score: 'score',
-}
-
 export default function Search() {
   useDocumentTitle('Search')
   const [query, setQuery] = useState('')
@@ -48,7 +41,7 @@ export default function Search() {
     try {
       const params: Record<string, string> = {
         q: query.trim(),
-        sort_by: SORT_MAP[sortBy] ?? 'relevance',
+        sort_by: sortBy,
         limit: '30',
       }
       if (topic !== 'all') params.topic = topic
@@ -107,8 +100,8 @@ export default function Search() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All topics</SelectItem>
-            {TOPICS.map(t => (
-              <SelectItem key={t} value={t}>{TOPIC_LABELS[t] ?? t}</SelectItem>
+            {Object.entries(TOPIC_LABELS).map(([value, label]) => (
+              <SelectItem key={value} value={value}>{label}</SelectItem>
             ))}
           </SelectContent>
         </Select>

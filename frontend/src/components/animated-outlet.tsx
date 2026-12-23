@@ -1,6 +1,5 @@
 import { useLocation, useOutlet } from 'react-router'
-import { AnimatePresence, motion } from 'motion/react'
-import { useReducedMotion } from '@/hooks/use-reduced-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 
 export function AnimatedOutlet() {
   const location = useLocation()

@@ -14,16 +14,13 @@ const PAGE_SIZE = 20
 interface FeedPageProps {
   title: string
   description: string
-  /** react-query cache key prefix; kept distinct per page so Top/Latest don't share pages. */
-  queryKeyPrefix: string
   sort: 'relevance' | 'recent'
 }
 
 /** Shared infinite-scroll feed used by the Top and Latest pages (differ only in sort/copy). */
-export function FeedPage({ title, description, queryKeyPrefix, sort }: FeedPageProps) {
+export function FeedPage({ title, description, sort }: FeedPageProps) {
   useDocumentTitle(title)
   const [activeTopic, setActiveTopic] = useState('all')
-  const observerRef = useRef<IntersectionObserver | null>(null)
   const fetchingRef = useRef(false)
 
   const topicParam = activeTopic !== 'all' ? activeTopic : undefined
@@ -37,7 +34,7 @@ export function FeedPage({ title, description, queryKeyPrefix, sort }: FeedPageP
     error,
     refetch,
   } = useInfiniteQuery({
-    queryKey: [queryKeyPrefix, { topic: topicParam }],
+    queryKey: ['feed', sort, topicParam],
     queryFn: async ({ pageParam, signal }) => {
       const params: Record<string, string> = {
         limit: String(PAGE_SIZE),
@@ -67,9 +64,8 @@ export function FeedPage({ title, description, queryKeyPrefix, sort }: FeedPageP
 
   const sentinelRef = useCallback(
     (node: HTMLDivElement | null) => {
-      if (observerRef.current) observerRef.current.disconnect()
       if (!node) return
-      observerRef.current = new IntersectionObserver(
+      const observer = new IntersectionObserver(
         (entries) => {
           if (entries[0].isIntersecting && !fetchingRef.current) {
             fetchNextPage()
@@ -77,14 +73,11 @@ export function FeedPage({ title, description, queryKeyPrefix, sort }: FeedPageP
         },
         { rootMargin: '200px' },
       )
-      observerRef.current.observe(node)
+      observer.observe(node)
+      return () => observer.disconnect()
     },
     [fetchNextPage],
   )
-
-  useEffect(() => {
-    return () => { observerRef.current?.disconnect() }
-  }, [])
 
   const isInitialLoad = isFetching && !isFetchingNextPage && items.length === 0
 

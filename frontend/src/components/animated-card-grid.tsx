@@ -1,5 +1,4 @@
-import { motion, AnimatePresence } from 'motion/react'
-import { useReducedMotion } from '@/hooks/use-reduced-motion'
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import type { ReactNode } from 'react'
 
 interface AnimatedCardGridProps {

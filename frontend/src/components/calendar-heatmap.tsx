@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
+import { addMonths, eachDayOfInterval, endOfMonth, format, startOfMonth } from 'date-fns'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
@@ -8,10 +9,12 @@ const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 interface CalendarHeatmapProps {
   data: StatsDateItem[]
-  loading?: boolean
-  onSelectDate?: (date: string) => void
-  selectedDate?: string | null
-  onMonthChange?: (date: Date) => void
+  loading: boolean
+  /** Any date within the month to display. */
+  month: Date
+  onMonthChange: (date: Date) => void
+  selectedDate: string | null
+  onSelectDate: (date: string) => void
 }
 
 /** Build a map from ISO date string to count. */
@@ -21,17 +24,6 @@ function buildCountMap(data: StatsDateItem[]): Map<string, number> {
     map.set(item.date, (map.get(item.date) ?? 0) + item.count)
   }
   return map
-}
-
-/** Get all days in a given month as Date objects. */
-function getDaysInMonth(year: number, month: number): Date[] {
-  const days: Date[] = []
-  const d = new Date(year, month, 1)
-  while (d.getMonth() === month) {
-    days.push(new Date(d))
-    d.setDate(d.getDate() + 1)
-  }
-  return days
 }
 
 /** Map a count to an intensity level 0-4 for styling. */
@@ -52,53 +44,32 @@ const INTENSITY_CLASSES = [
   'bg-emerald-500/90 dark:bg-emerald-400 text-white dark:text-emerald-950',
 ] as const
 
-function toISODate(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
 export function CalendarHeatmap({
   data,
-  loading = false,
-  onSelectDate,
-  selectedDate,
+  loading,
+  month,
   onMonthChange,
+  selectedDate,
+  onSelectDate,
 }: CalendarHeatmapProps) {
-  const [viewDate, setViewDate] = useState(() => new Date())
+  const firstDay = startOfMonth(month)
 
-  const year = viewDate.getFullYear()
-  const month = viewDate.getMonth()
-
-  const monthLabel = viewDate.toLocaleString('en-US', {
+  const monthLabel = month.toLocaleString('en-US', {
     month: 'long',
     year: 'numeric',
   })
 
-  const changeMonth = (newDate: Date) => {
-    setViewDate(newDate)
-    onMonthChange?.(newDate)
-  }
-
-  const prevMonth = () => changeMonth(new Date(year, month - 1, 1))
-  const nextMonth = () => changeMonth(new Date(year, month + 1, 1))
-
-  const days = useMemo(() => getDaysInMonth(year, month), [year, month])
+  const days = eachDayOfInterval({ start: firstDay, end: endOfMonth(month) })
   const countMap = useMemo(() => buildCountMap(data), [data])
   const maxCount = useMemo(
     () => Math.max(0, ...Array.from(countMap.values())),
     [countMap],
   )
 
-  const today = useMemo(() => {
-    const t = new Date()
-    t.setHours(0, 0, 0, 0)
-    return t
-  }, [])
+  const now = new Date()
 
   // Monday-based offset: 0=Mon ... 6=Sun
-  const firstDayOffset = (days[0].getDay() + 6) % 7
+  const firstDayOffset = (firstDay.getDay() + 6) % 7
 
   if (loading) {
     return (
@@ -128,7 +99,7 @@ export function CalendarHeatmap({
             variant="ghost"
             size="icon"
             className="size-8"
-            onClick={prevMonth}
+            onClick={() => onMonthChange(addMonths(firstDay, -1))}
             aria-label="Previous month"
           >
             <IconChevronLeft className="size-4" />
@@ -137,7 +108,7 @@ export function CalendarHeatmap({
             variant="ghost"
             size="icon"
             className="size-8"
-            onClick={nextMonth}
+            onClick={() => onMonthChange(addMonths(firstDay, 1))}
             aria-label="Next month"
           >
             <IconChevronRight className="size-4" />
@@ -156,18 +127,18 @@ export function CalendarHeatmap({
           <div key={`empty-${i}`} />
         ))}
         {days.map((d) => {
-          const iso = toISODate(d)
+          const iso = format(d, 'yyyy-MM-dd')
           const count = countMap.get(iso) ?? 0
           const intensity = getIntensity(count, maxCount)
           const isSelected = selectedDate === iso
-          const isFuture = d > today
+          const isFuture = d > now
 
           return (
             <button
               key={iso}
               type="button"
               disabled={isFuture}
-              onClick={() => !isFuture && onSelectDate?.(iso)}
+              onClick={() => onSelectDate(iso)}
               title={`${iso}: ${count} items`}
               className={`aspect-square rounded text-[10px] transition-colors ${INTENSITY_CLASSES[intensity]} ${
                 isSelected

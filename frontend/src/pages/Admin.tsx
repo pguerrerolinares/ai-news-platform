@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { apiGet } from '@/lib/api'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
+import { useApiQuery } from '@/hooks/use-api-query'
 import type { SourceFreshness, PipelineRun, AuditReport, AuditDailyRow, HealthAlert } from '@/lib/types'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -48,8 +48,8 @@ function relativeTime(iso: string): string {
   return `${Math.floor(h / 24)}d ago`
 }
 
-function fmtTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+function fmtTime(date: string | number): string {
+  return new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
 function fmtTimeFull(iso: string): string {
@@ -69,8 +69,6 @@ function fmtDuration(s: number | null): string {
   return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`
 }
 
-// A palette of chart colours that works on both light and dark themes.
-// Using HSL-based CSS variables from the shadcn theme where possible.
 const SOURCE_COLORS = [
   'hsl(var(--chart-1))',
   'hsl(var(--chart-2))',
@@ -84,14 +82,38 @@ const SOURCE_COLORS = [
 
 // ── sub-components ────────────────────────────────────────────────────────────
 
+function Section({
+  title,
+  description,
+  className,
+  children,
+}: {
+  title: string
+  description: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <Card className={className}>
+      <CardHeader className="pb-0">
+        <CardTitle className="text-base">{title}</CardTitle>
+        <CardDescription>{description}</CardDescription>
+      </CardHeader>
+      <CardContent>{children}</CardContent>
+    </Card>
+  )
+}
+
+const HEALTH_DOT_COLORS: Record<SourceFreshness['status'], string> = {
+  ok: 'bg-green-500',
+  stale: 'bg-amber-400',
+  dead: 'bg-red-500',
+}
+
 function HealthDot({ status }: { status: SourceFreshness['status'] }) {
-  const color =
-    status === 'ok'
-      ? 'bg-green-500'
-      : status === 'stale'
-        ? 'bg-amber-400'
-        : 'bg-red-500'
-  return <span className={`inline-block size-2 rounded-full ${color} shrink-0`} />
+  return (
+    <span className={`inline-block size-2 rounded-full ${HEALTH_DOT_COLORS[status]} shrink-0`} />
+  )
 }
 
 function FreshnessStrip({ data }: { data: SourceFreshness[] }) {
@@ -117,30 +139,29 @@ function FreshnessStrip({ data }: { data: SourceFreshness[] }) {
   )
 }
 
-type RunStatus = 'all' | 'success' | 'empty' | 'error' | 'interrupted' | 'degraded'
-
 const AMBER_BADGE_CLASS = 'border-amber-400 text-amber-600 dark:text-amber-400'
 
-function statusBadge(
-  status: PipelineRun['status'],
-): { variant: 'default' | 'secondary' | 'destructive' | 'outline'; className?: string } {
-  if (status === 'success') return { variant: 'default' }
-  if (status === 'error') return { variant: 'destructive' }
-  if (status === 'empty') return { variant: 'secondary' }
-  // interrupted, degraded
-  return { variant: 'outline', className: AMBER_BADGE_CLASS }
+const RUN_STATUS_BADGES: Record<
+  PipelineRun['status'],
+  { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline'; className?: string }
+> = {
+  success: { label: 'Success', variant: 'default' },
+  empty: { label: 'Empty', variant: 'secondary' },
+  error: { label: 'Error', variant: 'destructive' },
+  interrupted: { label: 'Interrupted', variant: 'outline', className: AMBER_BADGE_CLASS },
+  degraded: { label: 'Degraded', variant: 'outline', className: AMBER_BADGE_CLASS },
 }
 
-function funnelText(run: PipelineRun): string {
-  return [
-    run.items_extracted,
-    run.items_after_dedup,
-    run.items_seen_filtered,
-    run.items_classified,
-    run.items_validated,
-    run.items_stored,
-  ].join('→')
-}
+type RunFilter = 'all' | PipelineRun['status']
+
+const FUNNEL_STEPS = [
+  { label: 'Extracted', key: 'items_extracted' },
+  { label: 'After dedup', key: 'items_after_dedup' },
+  { label: 'Seen filt.', key: 'items_seen_filtered' },
+  { label: 'Classified', key: 'items_classified' },
+  { label: 'Validated', key: 'items_validated' },
+  { label: 'Stored', key: 'items_stored' },
+] as const
 
 // ── Run detail (inline) ───────────────────────────────────────────────────────
 
@@ -209,12 +230,9 @@ function RunDetailInline({ run }: { run: PipelineRun }) {
           Pipeline Funnel
         </p>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
-          <FunnelCell label="Extracted" value={run.items_extracted} />
-          <FunnelCell label="After dedup" value={run.items_after_dedup} />
-          <FunnelCell label="Seen filt." value={run.items_seen_filtered} />
-          <FunnelCell label="Classified" value={run.items_classified} />
-          <FunnelCell label="Validated" value={run.items_validated} />
-          <FunnelCell label="Stored" value={run.items_stored} />
+          {FUNNEL_STEPS.map(({ label, key }) => (
+            <FunnelCell key={key} label={label} value={run[key]} />
+          ))}
         </div>
       </div>
 
@@ -280,8 +298,8 @@ function PipelineTable({
   onPageChange,
 }: {
   runs: PipelineRun[]
-  filter: RunStatus
-  onFilterChange: (v: RunStatus) => void
+  filter: RunFilter
+  onFilterChange: (v: RunFilter) => void
   page: number
   totalCount: number | null
   onPageChange: (page: number) => void
@@ -292,29 +310,23 @@ function PipelineTable({
   const hasNext = totalPages != null ? page + 1 < totalPages : runs.length === PAGE_SIZE
   const hasPrev = page > 0
 
-  const handleRowClick = (run: PipelineRun) => {
-    setExpandedRunId((prev) => (prev === run.id ? null : run.id))
-  }
-
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <p className="text-sm text-muted-foreground">
           {totalCount != null
-            ? `${totalCount} total · page ${page + 1}${totalPages != null ? ` / ${totalPages}` : ''}`
+            ? `${totalCount} total · page ${page + 1} / ${totalPages}`
             : `${runs.length} runs shown`}
         </p>
-        <Select value={filter} onValueChange={(v) => onFilterChange(v as RunStatus)}>
+        <Select value={filter} onValueChange={(v) => onFilterChange(v as RunFilter)}>
           <SelectTrigger size="sm" className="w-32">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All</SelectItem>
-            <SelectItem value="success">Success</SelectItem>
-            <SelectItem value="empty">Empty</SelectItem>
-            <SelectItem value="error">Error</SelectItem>
-            <SelectItem value="interrupted">Interrupted</SelectItem>
-            <SelectItem value="degraded">Degraded</SelectItem>
+            {Object.entries(RUN_STATUS_BADGES).map(([status, { label }]) => (
+              <SelectItem key={status} value={status}>{label}</SelectItem>
+            ))}
           </SelectContent>
         </Select>
       </div>
@@ -343,15 +355,16 @@ function PipelineTable({
             <TableBody>
               {runs.map((run) => {
                 const isExpanded = expandedRunId === run.id
+                const badge = RUN_STATUS_BADGES[run.status]
                 return (
-                  <React.Fragment key={run.id}>
+                  <Fragment key={run.id}>
                     <TableRow
                       className={`cursor-pointer ${
                         isExpanded
                           ? 'bg-muted/20 border-b-0 hover:bg-muted/20'
                           : 'hover:bg-muted/30'
                       }`}
-                      onClick={() => handleRowClick(run)}
+                      onClick={() => setExpandedRunId(isExpanded ? null : run.id)}
                       title="Click to expand run details"
                     >
                       {/* Chevron */}
@@ -367,17 +380,12 @@ function PipelineTable({
                         </span>
                       </TableCell>
                       <TableCell className="px-3 py-2">
-                        {(() => {
-                          const badge = statusBadge(run.status)
-                          return (
-                            <Badge
-                              variant={badge.variant}
-                              className={`text-xs ${badge.className ?? ''}`}
-                            >
-                              {run.status}
-                            </Badge>
-                          )
-                        })()}
+                        <Badge
+                          variant={badge.variant}
+                          className={`text-xs ${badge.className ?? ''}`}
+                        >
+                          {run.status}
+                        </Badge>
                       </TableCell>
                       <TableCell className="px-3 py-2 tabular-nums whitespace-nowrap hidden sm:table-cell">
                         {fmtDuration(run.duration_seconds)}
@@ -386,7 +394,7 @@ function PipelineTable({
                         {run.sources.join(', ') || '—'}
                       </TableCell>
                       <TableCell className="px-3 py-2 font-mono text-[10px] text-muted-foreground hidden md:table-cell whitespace-nowrap">
-                        {funnelText(run)}
+                        {FUNNEL_STEPS.map(({ key }) => run[key]).join('→')}
                         {run.error_message && (
                           <span className="ml-1 text-destructive">· err</span>
                         )}
@@ -399,7 +407,7 @@ function PipelineTable({
                         </TableCell>
                       </TableRow>
                     )}
-                  </React.Fragment>
+                  </Fragment>
                 )
               })}
             </TableBody>
@@ -619,8 +627,8 @@ function HealthAlertsCard({
 }: {
   alerts: HealthAlert[]
   loading: boolean
-  error: string
-  checkedAt: string | null
+  error: Error | null
+  checkedAt: number
 }) {
   const hasCritical = alerts.some((a) => a.severity === 'critical')
   const hasWarning = alerts.some((a) => a.severity === 'warning')
@@ -631,180 +639,85 @@ function HealthAlertsCard({
       : ''
 
   return (
-    <Card className={borderClass}>
-      <CardHeader className="pb-0">
-        <CardTitle className="text-base">Health Alerts</CardTitle>
-        <CardDescription>
-          Derived from pipeline runs, source freshness and configuration · refreshes every 60 s
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {loading && checkedAt === null ? (
-          <div className="space-y-2">
-            <Skeleton className="h-6 w-full" />
-            <Skeleton className="h-6 w-full" />
-          </div>
-        ) : error ? (
-          <p className="text-sm text-destructive">Could not load health status.</p>
-        ) : alerts.length === 0 ? (
-          <div className="flex items-center gap-2 text-sm">
-            <HealthDot status="ok" />
-            <span>All checks passing</span>
-            {checkedAt && (
-              <span className="text-muted-foreground">checked {fmtTime(checkedAt)}</span>
-            )}
-          </div>
-        ) : (
-          <ul className="space-y-2">
-            {alerts.map((a) => (
-              <li
-                key={a.code}
-                data-testid="health-alert"
-                data-code={a.code}
-                className="flex flex-wrap items-center gap-2 text-sm"
-              >
-                {a.severity === 'critical' ? (
-                  <Badge variant="destructive">CRITICAL</Badge>
-                ) : (
-                  <Badge variant="outline" className={AMBER_BADGE_CLASS}>
-                    WARNING
-                  </Badge>
-                )}
-                <span>{a.message}</span>
-                {a.since && (
-                  <span className="text-muted-foreground">since {relativeTime(a.since)}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
+    <Section
+      title="Health Alerts"
+      description="Derived from pipeline runs, source freshness and configuration · refreshes every 60 s"
+      className={borderClass}
+    >
+      {loading && !checkedAt ? (
+        <div className="space-y-2">
+          <Skeleton className="h-6 w-full" />
+          <Skeleton className="h-6 w-full" />
+        </div>
+      ) : error && !loading ? (
+        <p className="text-sm text-destructive">Could not load health status.</p>
+      ) : alerts.length === 0 ? (
+        <div className="flex items-center gap-2 text-sm">
+          <HealthDot status="ok" />
+          <span>All checks passing</span>
+          {checkedAt && (
+            <span className="text-muted-foreground">checked {fmtTime(checkedAt)}</span>
+          )}
+        </div>
+      ) : (
+        <ul className="space-y-2">
+          {alerts.map((a) => (
+            <li
+              key={a.code}
+              data-testid="health-alert"
+              data-code={a.code}
+              className="flex flex-wrap items-center gap-2 text-sm"
+            >
+              {a.severity === 'critical' ? (
+                <Badge variant="destructive">CRITICAL</Badge>
+              ) : (
+                <Badge variant="outline" className={AMBER_BADGE_CLASS}>
+                  WARNING
+                </Badge>
+              )}
+              <span>{a.message}</span>
+              {a.since && (
+                <span className="text-muted-foreground">since {relativeTime(a.since)}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
   )
 }
 
 // ── main page ─────────────────────────────────────────────────────────────────
 
 export default function Admin() {
-  // -- health alerts --
-  const [health, setHealth] = useState<HealthAlert[]>([])
-  const [healthLoading, setHealthLoading] = useState(true)
-  const [healthError, setHealthError] = useState('')
-  const [healthCheckedAt, setHealthCheckedAt] = useState<string | null>(null)
-  const healthInflight = useRef(false)
-
-  // -- freshness --
-  const [freshness, setFreshness] = useState<SourceFreshness[]>([])
-  const [freshnessLoading, setFreshnessLoading] = useState(true)
-  const [freshnessError, setFreshnessError] = useState('')
-
-  // -- pipeline runs --
-  const [runs, setRuns] = useState<PipelineRun[]>([])
-  const [runsLoading, setRunsLoading] = useState(true)
-  const [runsError, setRunsError] = useState('')
-  const [runFilter, setRunFilter] = useState<RunStatus>('all')
+  const [runFilter, setRunFilter] = useState<RunFilter>('all')
   const [runsPage, setRunsPage] = useState(0)
-  const [runsTotalCount, setRunsTotalCount] = useState<number | null>(null)
-
-
-  // -- audit --
-  const [audit, setAudit] = useState<AuditReport | null>(null)
-  const [auditLoading, setAuditLoading] = useState(true)
-  const [auditError, setAuditError] = useState('')
   const [auditDays, setAuditDays] = useState('14')
 
-  const fetchHealth = useCallback(async () => {
-    if (healthInflight.current) return // don't stack requests (60s interval + manual refresh)
-    healthInflight.current = true
-    setHealthLoading(true)
-    setHealthError('')
-    try {
-      const { data } = await apiGet<HealthAlert[]>('/api/admin/health')
-      setHealth(data)
-      setHealthCheckedAt(new Date().toISOString())
-    } catch (err) {
-      setHealthError(err instanceof Error ? err.message : 'Error loading health')
-    } finally {
-      setHealthLoading(false)
-      healthInflight.current = false
-    }
-  }, [])
+  // All queries live here so the health poll re-renders the whole page, relative times included.
+  const health = useApiQuery<HealthAlert[]>('/api/admin/health', undefined, {
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: true,
+  })
+  const freshness = useApiQuery<SourceFreshness[]>('/api/admin/freshness')
+  const runs = useApiQuery<PipelineRun[]>('/api/admin/pipeline-runs', {
+    limit: String(PAGE_SIZE),
+    offset: String(runsPage * PAGE_SIZE),
+    ...(runFilter !== 'all' && { status: runFilter }),
+  })
+  const auditQuery = useApiQuery<AuditReport>('/api/admin/audit', { days: auditDays })
+  const audit = auditQuery.isFetching || auditQuery.error ? undefined : auditQuery.data?.data
 
-  const fetchFreshness = useCallback(async () => {
-    setFreshnessLoading(true)
-    setFreshnessError('')
-    try {
-      const { data } = await apiGet<SourceFreshness[]>('/api/admin/freshness')
-      setFreshness(data)
-    } catch (err) {
-      setFreshnessError(err instanceof Error ? err.message : 'Error loading freshness')
-    } finally {
-      setFreshnessLoading(false)
-    }
-  }, [])
-
-  const fetchRuns = useCallback(
-    async (status: RunStatus, page: number) => {
-      setRunsLoading(true)
-      setRunsError('')
-      try {
-        const params: Record<string, string> = {
-          limit: String(PAGE_SIZE),
-          offset: String(page * PAGE_SIZE),
-        }
-        if (status !== 'all') params.status = status
-        const { data, totalCount } = await apiGet<PipelineRun[]>('/api/admin/pipeline-runs', params)
-        setRuns(data)
-        setRunsTotalCount(totalCount)
-      } catch (err) {
-        setRunsError(err instanceof Error ? err.message : 'Error loading runs')
-      } finally {
-        setRunsLoading(false)
-      }
-    },
-    [],
-  )
-
-  const fetchAudit = useCallback(async (days: string) => {
-    setAuditLoading(true)
-    setAuditError('')
-    try {
-      const { data } = await apiGet<AuditReport>('/api/admin/audit', { days })
-      setAudit(data)
-    } catch (err) {
-      setAuditError(err instanceof Error ? err.message : 'Error loading audit')
-    } finally {
-      setAuditLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    fetchHealth()
-    const id = setInterval(fetchHealth, 60_000)
-    return () => clearInterval(id)
-  }, [fetchHealth])
-  useEffect(() => { fetchFreshness() }, [fetchFreshness])
-  useEffect(() => { fetchRuns(runFilter, runsPage) }, [fetchRuns, runFilter, runsPage])
-  useEffect(() => { fetchAudit(auditDays) }, [fetchAudit, auditDays])
-
-  const handleRunFilterChange = (v: RunStatus) => {
+  const handleRunFilterChange = (v: RunFilter) => {
     setRunFilter(v)
     setRunsPage(0) // reset to first page on filter change
   }
 
-  const handleRunsPageChange = (page: number) => {
-    setRunsPage(page)
-  }
-
-  const handleDaysChange = (v: string) => {
-    setAuditDays(v)
-  }
-
   const handleRefreshAll = () => {
-    fetchHealth()
-    fetchFreshness()
-    fetchRuns(runFilter, runsPage)
-    fetchAudit(auditDays)
+    health.refetch({ cancelRefetch: false }) // don't stack on the 60s poll
+    freshness.refetch()
+    runs.refetch()
+    auditQuery.refetch()
   }
 
   return (
@@ -820,100 +733,69 @@ export default function Admin() {
         </Button>
       </div>
 
-      {/* 0 — Health alerts */}
       <HealthAlertsCard
-        alerts={health}
-        loading={healthLoading}
-        error={healthError}
-        checkedAt={healthCheckedAt}
+        alerts={health.data?.data ?? []}
+        loading={health.isFetching}
+        error={health.error}
+        checkedAt={health.dataUpdatedAt}
       />
 
-      {/* 1 — Source health strip */}
-      <Card>
-        <CardHeader className="pb-0">
-          <CardTitle className="text-base">Source Health</CardTitle>
-          <CardDescription>Last item ingested per source</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {freshnessLoading ? (
-            <div className="flex flex-wrap gap-2">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-6 w-28 rounded-full" />
-              ))}
-            </div>
-          ) : freshnessError ? (
-            <p className="text-sm text-destructive">{freshnessError}</p>
-          ) : (
-            <FreshnessStrip data={freshness} />
-          )}
-        </CardContent>
-      </Card>
+      <Section title="Source Health" description="Last item ingested per source">
+        {freshness.isFetching ? (
+          <div className="flex flex-wrap gap-2">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} className="h-6 w-28 rounded-full" />
+            ))}
+          </div>
+        ) : freshness.error ? (
+          <p className="text-sm text-destructive">{freshness.error.message}</p>
+        ) : (
+          <FreshnessStrip data={freshness.data?.data ?? []} />
+        )}
+      </Section>
 
-      {/* 2 — Pipeline runs table */}
-      <Card>
-        <CardHeader className="pb-0">
-          <CardTitle className="text-base">Pipeline Runs</CardTitle>
-          <CardDescription>Click a row to view full run details</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {runsLoading ? (
-            <div className="space-y-2">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Skeleton key={i} className="h-8 w-full rounded" />
-              ))}
-            </div>
-          ) : runsError ? (
-            <p className="text-sm text-destructive">{runsError}</p>
-          ) : (
-            <PipelineTable
-              runs={runs}
-              filter={runFilter}
-              onFilterChange={handleRunFilterChange}
-              page={runsPage}
-              totalCount={runsTotalCount}
-              onPageChange={handleRunsPageChange}
-            />
-          )}
-        </CardContent>
-      </Card>
+      <Section title="Pipeline Runs" description="Click a row to view full run details">
+        {runs.isFetching ? (
+          <div className="space-y-2">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <Skeleton key={i} className="h-8 w-full rounded" />
+            ))}
+          </div>
+        ) : runs.error ? (
+          <p className="text-sm text-destructive">{runs.error.message}</p>
+        ) : (
+          <PipelineTable
+            runs={runs.data?.data ?? []}
+            filter={runFilter}
+            onFilterChange={handleRunFilterChange}
+            page={runsPage}
+            totalCount={runs.data?.totalCount ?? null}
+            onPageChange={setRunsPage}
+          />
+        )}
+      </Section>
 
-      {/* 3 — Ingestion chart */}
-      <Card>
-        <CardHeader className="pb-0">
-          <CardTitle className="text-base">Ingestion Chart</CardTitle>
-          <CardDescription>Daily items by source</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {auditLoading ? (
-            <Skeleton className="h-48 w-full rounded" />
-          ) : auditError ? (
-            <p className="text-sm text-destructive">{auditError}</p>
-          ) : audit ? (
-            <IngestionChart audit={audit} days={auditDays} onDaysChange={handleDaysChange} />
-          ) : null}
-        </CardContent>
-      </Card>
+      <Section title="Ingestion Chart" description="Daily items by source">
+        {audit ? (
+          <IngestionChart audit={audit} days={auditDays} onDaysChange={setAuditDays} />
+        ) : auditQuery.isFetching ? (
+          <Skeleton className="h-48 w-full rounded" />
+        ) : (
+          <p className="text-sm text-destructive">{auditQuery.error?.message}</p>
+        )}
+      </Section>
 
-      {/* 4 — Per-source breakdown table */}
-      {audit && !auditLoading && !auditError && (
-        <Card>
-          <CardHeader className="pb-0">
-            <CardTitle className="text-base">Source Breakdown</CardTitle>
-            <CardDescription>Items per source · sorted by volume</CardDescription>
-          </CardHeader>
-          <CardContent>
+      {audit && (
+        <>
+          <Section title="Source Breakdown" description="Items per source · sorted by volume">
             <SourceBreakdownTable audit={audit} />
-          </CardContent>
-        </Card>
-      )}
-
-      {/* 5 — Totals footer */}
-      {audit && !auditLoading && !auditError && (
-        <Card>
-          <CardContent className="pt-6">
-            <AuditFooter audit={audit} />
-          </CardContent>
-        </Card>
+          </Section>
+          <Card>
+            <CardContent className="pt-6">
+              <AuditFooter audit={audit} />
+            </CardContent>
+          </Card>
+        </>
       )}
     </div>
   )

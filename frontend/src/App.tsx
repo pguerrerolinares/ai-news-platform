@@ -1,8 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router'
 import { Layout } from '@/components/layout'
-import Latest from '@/pages/Trending'
-import Top from '@/pages/Dashboard'
+import { FeedPage } from '@/pages/FeedPage'
 import Search from '@/pages/Search'
 import Timeline from '@/pages/Timeline'
 import Briefing from '@/pages/Briefing'
@@ -24,8 +23,14 @@ function App() {
     <BrowserRouter basename={basename}>
       <Routes>
         <Route element={<Layout />}>
-          <Route index element={<Latest />} />
-          <Route path="top" element={<Top />} />
+          <Route
+            index
+            element={<FeedPage title="Latest" description="Newest AI news" sort="recent" />}
+          />
+          <Route
+            path="top"
+            element={<FeedPage title="Top" description="Most relevant AI news" sort="relevance" />}
+          />
           <Route path="search" element={<Search />} />
           <Route path="timeline" element={<Timeline />} />
           <Route path="briefing" element={<Briefing />} />
