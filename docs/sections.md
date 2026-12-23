@@ -34,7 +34,8 @@ dueño, privada):
 `bd-test`: los defaults de test apuntan todos a `ainews_test` en `localhost:5432`. Cada sección usa su
 propia base de datos (`createdb fabrica_<id en minúsculas>`) y exporta `DATABASE_URL` y
 `DATABASE_URL_SYNC`; los conftest de integración y seguridad usan `setdefault` y las respetan. Sin
-eso, A3 y A4 no corren tests de integración a la vez.
+eso, A3 y A4 no corren tests de integración a la vez. Si no hay Postgres local en el 5432, vale un
+contenedor desechable con la imagen `pgvector/pgvector:pg16` en otro puerto; bórralo al acabar.
 
 A1, A2, A3 y N1 quedan por debajo de las 3 k líneas de código orientativas: el repo es pequeño y se ha
 cortado por cohesión. Las cifras no cuentan `bun.lock`.
@@ -214,8 +215,8 @@ Pistas (no son tareas): `pages/Admin.tsx` (920), `ui/sidebar.tsx` (724), `ui/cha
 ningún import en `frontend/src`: `components/topic-group.tsx` y, en `components/ui/`, `avatar`,
 `breadcrumb`, `checkbox`, `drawer`, `dropdown-menu`, `label`, `scroll-area`, `sidebar`, `sonner`,
 `textarea` y `toggle-group` (y en cascada `toggle`, `separator`, `sheet`, `tooltip`,
-`hooks/use-mobile.ts`). `assets/react.svg` tampoco se importa. Los e2e se saltan siempre porque buscan
-`web/dist` (issue #14).
+`hooks/use-mobile.ts`). `assets/react.svg` tampoco se importa. Los e2e del
+front Angular se borraron en el PR #29.
 
 ```pathspec
 frontend/README.md
@@ -223,7 +224,6 @@ frontend/index.html
 frontend/public/
 frontend/src/
 scripts/capture_admin_health.py
-tests/e2e/
 tests/fixtures/admin_health_sample.json
 ```
 
@@ -290,7 +290,7 @@ Recoge lo que la ola 1 dejó anotado: dependencias sin uso y cambios pendientes 
 
 Pistas (no son tareas): sin import en `frontend/src` ni en la config de Vite: `@dnd-kit/core`,
 `@dnd-kit/modifiers`, `@dnd-kit/sortable`, `@dnd-kit/utilities`, `@radix-ui/react-popover`,
-`@tanstack/react-table` y `zod`. `.gitignore` y `tests/e2e` aún nombran el front Angular (`web/`).
+`@tanstack/react-table` y `zod`. `.gitignore` aún nombra el front Angular (`web/`).
 `.superpowers/fabrica/config.md` está en `fuera` y no se toca aquí.
 
 ```pathspec
