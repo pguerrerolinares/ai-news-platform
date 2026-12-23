@@ -31,7 +31,13 @@ from src.core.logging import get_logger
 from src.core.models import NewsItem, RawExtraction
 from src.extractors.base import ExtractedItem
 from src.pipeline.backfill.checkpoint import BackfillCheckpoint
-from src.pipeline.backfill.cost_tracker import CostTracker
+from src.pipeline.backfill.cost_tracker import (
+    EST_INPUT_TOKENS_PER_ITEM,
+    EST_OUTPUT_TOKENS_PER_ITEM,
+    INPUT_PRICE_PER_M,
+    OUTPUT_PRICE_PER_M,
+    CostTracker,
+)
 from src.pipeline.backfill.extractors import (
     HistoricalGitHubExtractor,
     HistoricalHFExtractor,
@@ -44,13 +50,6 @@ logger = get_logger(__name__)
 
 CHECKPOINT_PATH = Path("data/backfill-checkpoint.json")
 _STORE_BATCH_SIZE = 500  # commit every N items in _store_raw_items
-
-# Estimated tokens per item for LLM classification cost tracking.
-# Prompt is ~900 tokens fixed overhead + ~80 tokens per item in a batch of 10.
-# Output is ~45 tokens per item (JSON entry + English summary for accepted items).
-EST_INPUT_TOKENS_PER_ITEM = 170
-EST_OUTPUT_TOKENS_PER_ITEM = 45
-
 
 # -- Phase 1: Extract raw -----------------------------------------------------
 
@@ -97,27 +96,9 @@ async def _extract_hn(
         min_points=args.min_points,
         queries=settings.hn_search_queries_list,
     )
-    months = generate_month_ranges(args.from_month, args.to_month)
-    stored = 0
-
-    cp_data = checkpoint.sources.get("hackernews", {})
-    last_month = cp_data.get("last_month")
-
-    for start, end in months:
-        if stored >= remaining:
-            logger.info("max_items_reached", source="hackernews", stored=stored)
-            break
-        if last_month and start <= last_month:
-            continue
-
-        items = await extractor.fetch_month(client, start, end)
-        stored += await _store_raw_items(items, batch_id)
-
-        checkpoint.update_source("hackernews", last_month=start, items_stored=stored)
-        checkpoint.save()
-        logger.info("hn_progress", month=start, stored=stored)
-
-    return stored
+    return await _extract_months(
+        "hackernews", "hn_progress", extractor, client, args, checkpoint, batch_id, remaining
+    )
 
 
 async def _extract_github(
@@ -137,25 +118,38 @@ async def _extract_github(
 
     async with httpx.AsyncClient(timeout=30, headers=gh_headers) as gh_client:
         extractor = HistoricalGitHubExtractor(min_stars=args.min_stars)
-        months = generate_month_ranges(args.from_month, args.to_month)
-        stored = 0
+        return await _extract_months(
+            "github", "github_progress", extractor, gh_client, args, checkpoint, batch_id, remaining
+        )
 
-        cp_data = checkpoint.sources.get("github", {})
-        last_month = cp_data.get("last_month")
 
-        for start, end in months:
-            if stored >= remaining:
-                logger.info("max_items_reached", source="github", stored=stored)
-                break
-            if last_month and start <= last_month:
-                continue
+async def _extract_months(
+    source: str,
+    progress_event: str,
+    extractor: HistoricalHNExtractor | HistoricalGitHubExtractor,
+    client: httpx.AsyncClient,
+    args: argparse.Namespace,
+    checkpoint: BackfillCheckpoint,
+    batch_id: str,
+    remaining: int,
+) -> int:
+    """Fetch and store month by month, checkpointing after each one."""
+    stored = 0
+    last_month = checkpoint.sources.get(source, {}).get("last_month")
 
-            items = await extractor.fetch_month(gh_client, start, end)
-            stored += await _store_raw_items(items, batch_id)
+    for start, end in generate_month_ranges(args.from_month, args.to_month):
+        if stored >= remaining:
+            logger.info("max_items_reached", source=source, stored=stored)
+            break
+        if last_month and start <= last_month:
+            continue
 
-            checkpoint.update_source("github", last_month=start, items_stored=stored)
-            checkpoint.save()
-            logger.info("github_progress", month=start, stored=stored)
+        items = await extractor.fetch_month(client, start, end)
+        stored += await _store_raw_items(items, batch_id)
+
+        checkpoint.update_source(source, last_month=start, items_stored=stored)
+        checkpoint.save()
+        logger.info(progress_event, month=start, stored=stored)
 
     return stored
 
@@ -243,7 +237,7 @@ async def phase_classify(
 
     logger.info("classify_after_dedup", count=len(extracted))
 
-    # Keyword pre-filter (lenient, 0.3 threshold)
+    # Keyword pre-filter (lenient threshold)
     filtered: list[ExtractedItem] = []
     for ei in extracted:
         topic, relevance, _count = classify_by_keywords(ei)
@@ -436,11 +430,9 @@ def _print_dry_run_summary(
     filtered: list[ExtractedItem],
 ) -> None:
     """Print dry-run summary with cost estimate."""
-    from src.pipeline.backfill.cost_tracker import _INPUT_PRICE_PER_M, _OUTPUT_PRICE_PER_M
-
     est_llm_cost = len(filtered) * (
-        EST_INPUT_TOKENS_PER_ITEM * _INPUT_PRICE_PER_M / 1_000_000
-        + EST_OUTPUT_TOKENS_PER_ITEM * _OUTPUT_PRICE_PER_M / 1_000_000
+        EST_INPUT_TOKENS_PER_ITEM * INPUT_PRICE_PER_M / 1_000_000
+        + EST_OUTPUT_TOKENS_PER_ITEM * OUTPUT_PRICE_PER_M / 1_000_000
     )
     est_embed_cost = len(filtered) * 0.000001
     print("\n" + "=" * 60)
@@ -462,17 +454,15 @@ def _print_dry_run_summary(
 async def phase_embed() -> int:
     """Generate embeddings for items that don't have them yet."""
     from src.pipeline.stages.store import embed_new_items
-    from src.rag.embeddings import EmbeddingService
 
     settings = get_settings()
     if not settings.embedding_api_key:
         logger.warning("no_embedding_key")
         return 0
 
-    embed_service = EmbeddingService()
     factory = get_session_factory()
     async with factory() as session:
-        count = await embed_new_items(session, embed_service)
+        count = await embed_new_items(session)
     logger.info("embed_complete", count=count)
     return count
 

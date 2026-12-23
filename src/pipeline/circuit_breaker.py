@@ -44,9 +44,6 @@ class CircuitBreaker:
 
     def is_open(self, source: str) -> bool:
         """Check if the circuit is open (source should be skipped)."""
-        if self._failures.get(source, 0) < self._threshold:
-            return False
-
         opened_at = self._opened_at.get(source)
         if opened_at is None:
             return False
@@ -54,8 +51,7 @@ class CircuitBreaker:
         # Check if cooldown has elapsed
         if time.monotonic() - opened_at >= self._cooldown:
             # Reset — allow retry
-            self._failures.pop(source, None)
-            self._opened_at.pop(source, None)
+            self.record_success(source)
             logger.info("circuit_breaker_reset", source=source)
             return False
 

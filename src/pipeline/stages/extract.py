@@ -72,8 +72,4 @@ async def run_extraction(
 
     results = await asyncio.gather(*[_run_one(ext) for ext in extractors])
 
-    all_items: list[ExtractedItem] = []
-    for result in results:
-        all_items.extend(result)
-
-    return all_items
+    return [item for items in results for item in items]

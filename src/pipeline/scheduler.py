@@ -73,54 +73,49 @@ def create_scheduler() -> AsyncIOScheduler | None:
 
     scheduler = AsyncIOScheduler()
 
-    # Tier 1: HackerNews (every 30 min, extract last 6h)
-    scheduler.add_job(
-        run_scheduled_pipeline,
-        IntervalTrigger(minutes=settings.hn_poll_interval_minutes),
-        id="tier1_hn",
-        kwargs={"sources": ["hackernews"], "since_hours": 6},
-        replace_existing=True,
+    # (job id, trigger, sources, since_hours). Each lookback overlaps its polling interval.
+    jobs = (
+        (
+            "tier1_hn",
+            IntervalTrigger(minutes=settings.hn_poll_interval_minutes),
+            ["hackernews"],
+            6,
+        ),
+        # HN leading-indicator lane (authoritative AI domains from the firehose
+        # at 0 points). Polled frequently for low latency; short lookback.
+        (
+            "tier1b_hn_leading",
+            IntervalTrigger(minutes=settings.hn_leading_poll_interval_minutes),
+            ["hackernews_leading"],
+            2,
+        ),
+        (
+            "tier2_rss_gh_hf_ws",
+            IntervalTrigger(minutes=settings.rss_poll_interval_minutes),
+            ["rss", "github", "huggingface", "webscraper"],
+            3,
+        ),
+        (
+            "tier2b_github_search",
+            IntervalTrigger(minutes=settings.github_poll_interval_minutes),
+            ["github_search"],
+            12,
+        ),
+        (
+            "tier3_arxiv",
+            CronTrigger(hour=settings.arxiv_cron_hour, minute=settings.arxiv_cron_minute),
+            ["arxiv"],
+            24,
+        ),
     )
-
-    # Tier 1b: HN leading-indicator lane (authoritative AI domains from the
-    # firehose at 0 points). Polled frequently for low latency; short lookback.
-    scheduler.add_job(
-        run_scheduled_pipeline,
-        IntervalTrigger(minutes=settings.hn_leading_poll_interval_minutes),
-        id="tier1b_hn_leading",
-        kwargs={"sources": ["hackernews_leading"], "since_hours": 2},
-        replace_existing=True,
-    )
-
-    # Tier 2: RSS + GitHub + HuggingFace + WebScraper (every 60 min, extract last 3h)
-    scheduler.add_job(
-        run_scheduled_pipeline,
-        IntervalTrigger(minutes=settings.rss_poll_interval_minutes),
-        id="tier2_rss_gh_hf_ws",
-        kwargs={
-            "sources": ["rss", "github", "huggingface", "webscraper"],
-            "since_hours": 3,
-        },
-        replace_existing=True,
-    )
-
-    # Tier 2b: GitHub Search API (every 4h, extract last 12h)
-    scheduler.add_job(
-        run_scheduled_pipeline,
-        IntervalTrigger(minutes=settings.github_poll_interval_minutes),
-        id="tier2b_github_search",
-        kwargs={"sources": ["github_search"], "since_hours": 12},
-        replace_existing=True,
-    )
-
-    # Tier 3: arXiv (daily, extract last 24h)
-    scheduler.add_job(
-        run_scheduled_pipeline,
-        CronTrigger(hour=settings.arxiv_cron_hour, minute=settings.arxiv_cron_minute),
-        id="tier3_arxiv",
-        kwargs={"sources": ["arxiv"], "since_hours": 24},
-        replace_existing=True,
-    )
+    for job_id, trigger, sources, since_hours in jobs:
+        scheduler.add_job(
+            run_scheduled_pipeline,
+            trigger,
+            id=job_id,
+            kwargs={"sources": sources, "since_hours": since_hours},
+            replace_existing=True,
+        )
 
     logger.info(
         "scheduler_configured",

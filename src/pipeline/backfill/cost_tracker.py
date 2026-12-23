@@ -7,8 +7,15 @@ from src.core.logging import get_logger
 logger = get_logger(__name__)
 
 # claude-haiku-5-5 pricing for prompts up to 100K tokens (USD per 1M tokens, ADR-007)
-_INPUT_PRICE_PER_M = 0.10
-_OUTPUT_PRICE_PER_M = 0.50
+INPUT_PRICE_PER_M = 0.10
+OUTPUT_PRICE_PER_M = 0.50
+
+# Estimated tokens per item for LLM classification.
+# Prompt is ~900 tokens fixed overhead + ~80 tokens per item in a batch of 10.
+# Output is ~45 tokens per item (JSON entry + English summary for accepted items).
+EST_INPUT_TOKENS_PER_ITEM = 170
+EST_OUTPUT_TOKENS_PER_ITEM = 45
+
 _WARNING_THRESHOLD = 0.80  # warn at 80% of budget
 
 
@@ -38,8 +45,8 @@ class CostTracker:
     def estimated_cost_usd(self) -> float:
         return (
             self._initial_cost_usd
-            + self.total_input_tokens * _INPUT_PRICE_PER_M / 1_000_000
-            + self.total_output_tokens * _OUTPUT_PRICE_PER_M / 1_000_000
+            + self.total_input_tokens * INPUT_PRICE_PER_M / 1_000_000
+            + self.total_output_tokens * OUTPUT_PRICE_PER_M / 1_000_000
         )
 
     @property

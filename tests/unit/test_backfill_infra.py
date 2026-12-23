@@ -14,7 +14,7 @@ class TestCheckpoint:
     def test_save_and_load(self, tmp_path: Path) -> None:
         cp_file = tmp_path / "checkpoint.json"
         cp = BackfillCheckpoint(cp_file)
-        cp.update_source("hackernews", last_month="2024-03", last_page=5, items_stored=250)
+        cp.update_source("hackernews", last_month="2024-03", items_stored=250)
         cp.save()
 
         loaded = BackfillCheckpoint.load(cp_file)

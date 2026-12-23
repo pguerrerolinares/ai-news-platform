@@ -39,31 +39,24 @@ from src.classifiers.keyword import classify_by_keywords
 from src.core.config import Settings
 from src.core.dates import parse_iso_z
 from src.core.models import NewsItem
-from src.core.text_utils import TITLE_SIMILARITY_THRESHOLD, title_similarity
 from src.extractors.base import ExtractedItem
+from src.pipeline.backfill.cost_tracker import (
+    EST_INPUT_TOKENS_PER_ITEM,
+    EST_OUTPUT_TOKENS_PER_ITEM,
+    INPUT_PRICE_PER_M,
+    OUTPUT_PRICE_PER_M,
+)
 from src.pipeline.backfill.extractors import (
     HistoricalGitHubExtractor,
     HistoricalHNExtractor,
     RawItem,
     generate_month_ranges,
 )
+from src.pipeline.stages.classify import HIGH_CONFIDENCE_THRESHOLD
 
 # Outage window per ADR-003 / incident timeline.
 WINDOW_START = datetime(2026, 8, 22, 4, 40, tzinfo=UTC)
 WINDOW_END = datetime(2026, 9, 12, 22, 55, tzinfo=UTC)
-
-# Keyword pre-filter bucket boundary, mirrors src/pipeline/stages/classify.py
-# run_classification() exactly (0 matches -> reject, 1-2 -> LLM, >=3 -> auto-accept).
-HIGH_CONFIDENCE_THRESHOLD = 3
-
-# claude-haiku-5-5 pricing for prompts up to 100K tokens (ADR-007, USD / 1M tokens).
-INPUT_PRICE_PER_M = 0.10
-OUTPUT_PRICE_PER_M = 0.50
-
-# Same per-item token estimate documented in scripts/backfill.py: ~900-token fixed
-# prompt overhead amortized over a batch of 10 + ~80 tokens/item in, ~45 tokens/item out.
-EST_INPUT_TOKENS_PER_ITEM = 170
-EST_OUTPUT_TOKENS_PER_ITEM = 45
 
 
 def in_window(dt: datetime | None) -> bool:
@@ -144,7 +137,6 @@ async def fetch_github_search(settings: Settings) -> list[ExtractedItem]:
     extractor = HistoricalGitHubExtractor(
         min_stars=settings.github_min_stars,
         queries=settings.github_search_queries_list,
-        token=settings.github_token or "",
     )
     months = generate_month_ranges("2026-08", "2026-09")
     raw_items: list[RawItem] = []
@@ -191,22 +183,6 @@ async def load_recent_titles(session: AsyncSession, since: datetime) -> list[str
     """
     result = await session.execute(select(NewsItem.title).where(NewsItem.created_at >= since))
     return [title.lower() for (title,) in result.all()]
-
-
-def filter_similar_titles(
-    items: list[ExtractedItem],
-    stored_titles: list[str],
-) -> tuple[list[ExtractedItem], int]:
-    """Drop items whose title is similar to a stored one (mirrors seen_filter Pass 2)."""
-    kept: list[ExtractedItem] = []
-    dropped = 0
-    for item in items:
-        title = item.title.lower()
-        if any(title_similarity(title, t) >= TITLE_SIMILARITY_THRESHOLD for t in stored_titles):
-            dropped += 1
-        else:
-            kept.append(item)
-    return kept, dropped
 
 
 def filter_new(
