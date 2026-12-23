@@ -10,17 +10,15 @@ API endpoint: https://www.reddit.com/r/{subreddit}/top/.json?t=day&limit=25
 from __future__ import annotations
 
 import html
+import time
 from datetime import UTC, datetime
 
 import httpx
 
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import (
-    extractor_duration_seconds,
-    extractor_errors_total,
-    items_extracted_total,
-)
+from src.core.metrics import extractor_duration_seconds, extractor_errors_total
+from src.extractors._common import record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -47,8 +45,6 @@ class RedditExtractor(BaseExtractor):
         Reddit tokens have a 2h TTL. We refresh 5 minutes early to avoid
         using an expired token mid-request.
         """
-        import time
-
         # Return cached token if still valid (with 5min safety margin)
         if self._cached_token and time.monotonic() < self._token_expires_at - 300:
             return self._cached_token
@@ -108,12 +104,7 @@ class RedditExtractor(BaseExtractor):
                 for subreddit in subreddits:
                     try:
                         new_items = await self._fetch_subreddit(
-                            client,
-                            subreddit,
-                            limit,
-                            seen_ids,
-                            base_url=api_base,
-                            extra_headers=auth_headers,
+                            client, subreddit, limit, seen_ids, api_base, auth_headers
                         )
                         items.extend(new_items)
                     except Exception as exc:
@@ -122,18 +113,11 @@ class RedditExtractor(BaseExtractor):
                             subreddit=subreddit,
                             error=str(exc),
                         )
-                        continue
 
         items.sort(key=lambda x: x.score or 0, reverse=True)
         items = items[:max_items]
 
-        items_extracted_total.labels(source=self.source_name).inc(len(items))
-        logger.info(
-            "extraction_complete",
-            source=self.source_name,
-            count=len(items),
-            subreddits=len(subreddits),
-        )
+        record_extraction(logger, self.source_name, items, subreddits=len(subreddits))
 
         if not items:
             extractor_errors_total.labels(source=self.source_name).inc()
@@ -146,15 +130,14 @@ class RedditExtractor(BaseExtractor):
         subreddit: str,
         limit: int,
         seen_ids: set[str],
-        *,
-        base_url: str = BASE_URL,
-        extra_headers: dict[str, str] | None = None,
+        base_url: str,
+        auth_headers: dict[str, str],
     ) -> list[ExtractedItem]:
         """Fetch top posts from a single subreddit."""
         url = f"{base_url}/r/{subreddit}/top/.json"
         params = {"t": "day", "limit": limit}
 
-        resp = await client.get(url, params=params, headers=extra_headers or {})
+        resp = await client.get(url, params=params, headers=auth_headers)
         resp.raise_for_status()
         data = resp.json()
 

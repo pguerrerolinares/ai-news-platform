@@ -15,11 +15,8 @@ import httpx
 
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import (
-    extractor_duration_seconds,
-    extractor_errors_total,
-    items_extracted_total,
-)
+from src.core.metrics import extractor_duration_seconds, extractor_errors_total
+from src.extractors._common import record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -66,18 +63,12 @@ class HackerNewsExtractor(BaseExtractor):
                             query=query,
                             error=str(exc),
                         )
-                        continue
 
         items.sort(key=lambda x: x.score or 0, reverse=True)
         items = items[:max_items]
 
-        items_extracted_total.labels(source=self.source_name).inc(len(items))
-        logger.info(
-            "extraction_complete",
-            source=self.source_name,
-            count=len(items),
-            queries=len(queries),
-            min_points=min_points,
+        record_extraction(
+            logger, self.source_name, items, queries=len(queries), min_points=min_points
         )
 
         if not items:
@@ -112,7 +103,7 @@ class HackerNewsExtractor(BaseExtractor):
                 continue
             seen_ids.add(story_id)
 
-            url = hit.get("url") or f"https://news.ycombinator.com/item?id={story_id}"
+            title = html.unescape(hit.get("title") or "")
             hn_url = f"https://news.ycombinator.com/item?id={story_id}"
 
             try:
@@ -122,10 +113,10 @@ class HackerNewsExtractor(BaseExtractor):
 
             items.append(
                 ExtractedItem(
-                    title=html.unescape(hit.get("title") or ""),
+                    title=title,
                     source=self.source_name,
-                    url=url,
-                    text=html.unescape(hit.get("title") or ""),
+                    url=hit.get("url") or hn_url,
+                    text=title,
                     author=hit.get("author", "unknown"),
                     published_at=created_at,
                     score=hit.get("points", 0),

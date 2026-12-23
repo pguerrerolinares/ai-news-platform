@@ -11,10 +11,8 @@ import httpx
 from src.core.config import get_settings
 from src.core.dates import parse_iso_z
 from src.core.logging import get_logger
-from src.core.metrics import (
-    extractor_duration_seconds,
-    items_extracted_total,
-)
+from src.core.metrics import extractor_duration_seconds
+from src.extractors._common import record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -84,7 +82,7 @@ class HuggingFaceExtractor(BaseExtractor):
             papers = resp.json()
 
             # Collect paper IDs for batch abstract fetch
-            paper_entries: list[tuple[dict, dict]] = []
+            new_papers: list[dict] = []
             for entry in papers:
                 paper = entry.get("paper", {})
                 paper_id = paper.get("id", "")
@@ -94,14 +92,13 @@ class HuggingFaceExtractor(BaseExtractor):
                 if url in seen_urls:
                     continue
                 seen_urls.add(url)
-                paper_entries.append((entry, paper))
+                new_papers.append(paper)
 
             # Batch fetch abstracts from arXiv
-            paper_ids = [p.get("id", "") for _, p in paper_entries]
-            abstracts = await self._fetch_arxiv_abstracts(client, paper_ids)
+            abstracts = await self._fetch_arxiv_abstracts(client, [p["id"] for p in new_papers])
 
-            for _entry, paper in paper_entries:
-                paper_id = paper.get("id", "")
+            for paper in new_papers:
+                paper_id = paper["id"]
                 url = f"https://arxiv.org/abs/{paper_id}"
 
                 authors = paper.get("authors", [])
@@ -213,7 +210,6 @@ class HuggingFaceExtractor(BaseExtractor):
         items.sort(key=lambda x: x.score or 0, reverse=True)
         items = items[:max_items]
 
-        items_extracted_total.labels(source=self.source_name).inc(len(items))
-        logger.info("extraction_complete", source=self.source_name, count=len(items))
+        record_extraction(logger, self.source_name, items)
 
         return items

@@ -13,7 +13,6 @@ import asyncio
 import hashlib
 import html
 from datetime import UTC, datetime, timedelta
-from time import mktime
 from urllib.parse import urlparse
 
 import feedparser
@@ -21,13 +20,10 @@ import httpx
 
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import (
-    extractor_duration_seconds,
-    extractor_errors_total,
-    items_extracted_total,
-)
+from src.core.metrics import extractor_duration_seconds, extractor_errors_total
 from src.core.ssrf import safe_get
 from src.core.text_utils import extract_feed_author, strip_html
+from src.extractors._common import parse_feed_date, record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -37,6 +33,7 @@ class RSSExtractor(BaseExtractor):
     """Extracts posts from curated RSS/Atom feeds."""
 
     def __init__(self) -> None:
+        # Conditional request headers per feed URL.
         # Bounded in practice: only curated feeds from settings (typically <20).
         # Resets on process restart.
         self._etag_cache: dict[str, dict[str, str]] = {}
@@ -89,13 +86,7 @@ class RSSExtractor(BaseExtractor):
         items.sort(key=lambda x: x.published_at or datetime.min.replace(tzinfo=UTC), reverse=True)
         items = items[:max_items]
 
-        items_extracted_total.labels(source=self.source_name).inc(len(items))
-        logger.info(
-            "extraction_complete",
-            source=self.source_name,
-            count=len(items),
-            feeds=len(feeds),
-        )
+        record_extraction(logger, self.source_name, items, feeds=len(feeds))
 
         if not items:
             extractor_errors_total.labels(source=self.source_name).inc()
@@ -110,15 +101,7 @@ class RSSExtractor(BaseExtractor):
         seen_urls: set[str],
     ) -> list[ExtractedItem]:
         """Fetch and parse a single RSS/Atom feed."""
-        # Build conditional request headers from cache
-        headers: dict[str, str] = {}
-        cached = self._etag_cache.get(feed_url, {})
-        if cached.get("etag"):
-            headers["If-None-Match"] = cached["etag"]
-        if cached.get("last_modified"):
-            headers["If-Modified-Since"] = cached["last_modified"]
-
-        resp = await safe_get(client, feed_url, headers=headers)
+        resp = await safe_get(client, feed_url, headers=self._etag_cache.get(feed_url, {}))
 
         # 304 Not Modified: feed unchanged since last fetch
         if resp.status_code == 304:
@@ -130,9 +113,9 @@ class RSSExtractor(BaseExtractor):
         # Store conditional request headers for next fetch
         new_cache: dict[str, str] = {}
         if resp.headers.get("etag"):
-            new_cache["etag"] = resp.headers["etag"]
+            new_cache["If-None-Match"] = resp.headers["etag"]
         if resp.headers.get("last-modified"):
-            new_cache["last_modified"] = resp.headers["last-modified"]
+            new_cache["If-Modified-Since"] = resp.headers["last-modified"]
         if new_cache:
             self._etag_cache[feed_url] = new_cache
 
@@ -152,14 +135,13 @@ class RSSExtractor(BaseExtractor):
             seen_urls.add(entry_url)
 
             # 48h lookback window
-            published = self._parse_published(entry)
+            published = parse_feed_date(entry)
             if published and published < cutoff:
                 continue
 
             raw_title = html.unescape(entry.get("title", ""))
             title = self._clean_google_news_title(raw_title, entry)
             text = self._extract_text(entry)
-            author = self._extract_author(entry)
             tags = self._extract_tags(entry)
 
             url_hash = hashlib.sha256(entry_url.encode()).hexdigest()[:16]
@@ -170,7 +152,7 @@ class RSSExtractor(BaseExtractor):
                     source=self.source_name,
                     url=entry_url,
                     text=text,
-                    author=author,
+                    author=extract_feed_author(entry) or "unknown",
                     published_at=published,
                     score=0,
                     metadata={
@@ -228,28 +210,8 @@ class RSSExtractor(BaseExtractor):
         return strip_html(raw)
 
     @staticmethod
-    def _extract_author(entry: dict) -> str:
-        """Extract author name from entry."""
-        return extract_feed_author(entry) or "unknown"
-
-    @staticmethod
     def _extract_tags(entry: dict) -> list[str]:
         """Extract tags/categories from entry."""
         if hasattr(entry, "tags") and entry.tags:
             return [t.get("term", "") for t in entry.tags if t.get("term")]
         return []
-
-    @staticmethod
-    def _parse_published(entry: dict) -> datetime | None:
-        """Parse the published date from an entry."""
-        if hasattr(entry, "published_parsed") and entry.published_parsed:
-            try:
-                return datetime.fromtimestamp(mktime(entry.published_parsed), tz=UTC)
-            except (ValueError, OverflowError, OSError):
-                pass
-        if hasattr(entry, "updated_parsed") and entry.updated_parsed:
-            try:
-                return datetime.fromtimestamp(mktime(entry.updated_parsed), tz=UTC)
-            except (ValueError, OverflowError, OSError):
-                pass
-        return None

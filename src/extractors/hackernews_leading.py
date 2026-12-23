@@ -26,11 +26,8 @@ import httpx
 
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import (
-    extractor_duration_seconds,
-    extractor_errors_total,
-    items_extracted_total,
-)
+from src.core.metrics import extractor_duration_seconds, extractor_errors_total
+from src.extractors._common import record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -97,13 +94,7 @@ class HackerNewsLeadingExtractor(BaseExtractor):
         if domains_failed == len(allowed):
             extractor_errors_total.labels(source=self.source_name).inc()
 
-        items_extracted_total.labels(source=self.source_name).inc(len(items))
-        logger.info(
-            "extraction_complete",
-            source=self.source_name,
-            count=len(items),
-            domains=len(allowed),
-        )
+        record_extraction(logger, self.source_name, items, domains=len(allowed))
         return items
 
     async def _fetch_domain(
