@@ -43,22 +43,15 @@ logs/
 .DS_Store
 Thumbs.db
 
-# Backups
-/tmp/ainews-backups/
-
-# Angular frontend (deprecated, replaced by React frontend/)
-web/
-
 # Worktrees
 .worktrees/
 
-# Screenshots (Angular screenshots outdated, React screenshots pending)
+# Screenshots
 /screenshots/
 docs/screenshots/
 
 # OMC plugin state
 .omc/
-web/.omc/
 
 # Dev database
 dev.db
@@ -68,10 +61,6 @@ docs/JOURNEY.md
 
 # Backfill runtime data
 data/
-
-# React frontend
-frontend/node_modules/
-frontend/dist/
 
 # Mock/design images (local only)
 *-mock.png

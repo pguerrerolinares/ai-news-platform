@@ -1,91 +1,52 @@
 # Architecture Overview
 
-> **Last updated**: 2026-06-13 | **Status**: Production (pguerrero.me)
+> **Last updated**: 2026-12-23 | **Status**: Production (pguerrero.me/ai-news)
+>
+> Diagrams of the system. The file map, endpoints, tables, configuration and CI stages are in [AGENTS.md](agents.md).
 
 ## System Architecture
 
-AI News Platform runs as a Docker Compose stack on a Hetzner VPS (4GB RAM, ~5 EUR/month).
+Coolify runs `docker-compose.coolify.yml` on a Hetzner VPS (4GB RAM, ~5 EUR/month).
 
 ```mermaid
 graph TB
     subgraph Internet
-        HN[HackerNews API]
-        AX[arXiv API]
-        RD[Reddit API]
-        RS[RSS Feeds]
-        GH[GitHub API]
-        HF[HuggingFace API]
-        WS[Web URLs]
-        LLM[Anthropic Claude LLM]
+        SRC[Sources: HackerNews, arXiv, RSS,<br/>GitHub, HuggingFace, web pages]
+        LLM[Anthropic Claude]
         EMB[OpenAI Embeddings]
-        RE[Resend Email API]
     end
 
-    subgraph "Docker Compose — Hetzner VPS (4GB)"
-        subgraph "Nginx (TLS + Proxy)"
-            NG[Nginx 1.27]
-            STATIC[Static Files<br/>frontend/dist]
-        end
+    CLIENT[Browser<br/>React 19 + Shadcn UI]
+    AGENT[MCP clients]
+    TR[Traefik<br/>TLS + routing + MCP rate limit]
 
-        subgraph "API Container"
-            FA[FastAPI<br/>uvicorn 2 workers]
-            AUTH[Auth<br/>JWT + OTP + WebAuthn]
-            ROUTES[40 REST Endpoints]
-            SCHED[APScheduler<br/>multi-tier jobs]
-            RAG[RAG Chat<br/>SSE streaming]
-        end
-
-        subgraph "Pipeline Container"
-            PIPE[Pipeline Orchestrator]
-            EXT[9 Extractors]
-            CLASS[LLM + Keyword<br/>Classifiers]
-            SCORE[Composite Scorer<br/>+ MMR Ranker]
-        end
-
-        subgraph "PostgreSQL 16"
-            DB[(news_items<br/>+ 7 tables)]
-            VEC[(pgvector<br/>embeddings)]
-            FTS[(tsvector<br/>full-text search)]
-        end
+    subgraph "docker-compose.coolify.yml"
+        FE[frontend<br/>nginx: static build + /api proxy]
+        MCP[mcp<br/>5 read-only tools]
+        FA[api<br/>FastAPI, uvicorn 2 workers]
+        PIPE[pipeline-cron<br/>APScheduler + pipeline]
+        DB[(db<br/>PostgreSQL 16 + pgvector + FTS)]
     end
 
-    subgraph "Browser"
-        REACT[React 19 + Shadcn UI]
-    end
+    CLIENT --> TR
+    AGENT --> TR
+    TR -->|/ai-news| FE
+    TR -->|/ai-news/mcp| MCP
+    FE --> FA
+    MCP --> FA
+    FA --> DB
+    FA -.- EMB
+    FA -.->|RAG chat| LLM
 
-    HN & AX & RD & RS & GH & HF & WS --> EXT
-    EXT --> PIPE
-    PIPE --> CLASS
-    CLASS -.- LLM
-    PIPE --> SCORE
+    SRC --> PIPE
     PIPE --> DB
-    PIPE --> VEC
+    PIPE -.- LLM
     PIPE -.- EMB
 
-    REACT --> NG
-    NG --> STATIC
-    NG --> FA
-    FA --> DB & VEC & FTS
-    FA --> RAG
-    RAG -.- EMB
-    AUTH -.- RE
-
-    SCHED -->|triggers| PIPE
-
     style DB fill:#336791,color:#fff
-    style VEC fill:#336791,color:#fff
-    style FTS fill:#336791,color:#fff
 ```
 
-### Component Resource Budget
-
-| Component | Technology | RAM Budget | Purpose |
-|-----------|-----------|-----------|---------|
-| Database | PostgreSQL 16 + pgvector | ~300MB | Storage, FTS, vector search |
-| API | FastAPI (2 workers) | ~200MB | REST API, scheduler, RAG chat |
-| Pipeline | Python (temporal) | ~300MB | News extraction + classification |
-| Nginx | Nginx 1.27 | ~50MB | TLS, reverse proxy, static files |
-| OS + Docker | Linux | ~400MB | Infrastructure |
+The scheduler runs only in `pipeline-cron`: the `api` service sets `SCHEDULER_ENABLED=false`.
 
 ## Data Flow — Pipeline
 
@@ -106,25 +67,26 @@ flowchart LR
     end
 
     subgraph Process
-        DD[Hash Dedup<br/>content + URL]
+        DD[Dedup<br/>content + URL]
+        SF[Seen Filter<br/>URL hash + title vs DB]
         VL[Pre-validation<br/>title + URL required]
-        CL[LLM Classify<br/>topic + relevance + summary]
-        ED[Event Dedup<br/>LLM grouping]
-        VC[Variant Collapse<br/>HF model dedup<br/>11 suffixes + size norm]
+        CL[Classify<br/>keywords, LLM for ambiguous]
+        ED[Event Dedup<br/>fuzzy titles]
+        VC[Variant Collapse<br/>HF models]
         CS[Composite Score<br/>velocity + relevance<br/>+ recency + topic]
         CR[Credibility<br/>Validation]
     end
 
     subgraph Store
         DB[(PostgreSQL)]
-        EM[Generate<br/>Embeddings]
         BR[Daily<br/>Briefing]
+        EM[Generate<br/>Embeddings]
+        RUN[pipeline_runs row]
     end
 
     E1 & E1B & E3 & E4 & E5 & E6 & E4S & E7 --> DD
-    DD --> VL --> CL --> ED --> VC --> CS --> CR
-    CR --> DB
-    DB --> EM & BR
+    DD --> SF --> VL --> CL --> ED --> VC --> CS --> CR
+    CR --> DB --> BR --> EM --> RUN
 ```
 
 ### Pipeline Schedule
@@ -136,9 +98,8 @@ flowchart LR
 | 2 | RSS, GitHub (trending), HuggingFace, WebScraper | 60 min | 3 hours |
 | 2b | GitHub Search | 4 hours (240 min) | 12 hours |
 | 3 | arXiv | Daily 01:30 UTC | 24 hours |
-| — | OTP cleanup | Daily 02:00 UTC | — |
 
-Reddit is registered but **disabled by default** (not scheduled; `reddit_poll_interval_minutes=15` is defined but unused).
+Reddit is registered but **disabled by default** and not scheduled.
 
 Circuit breaker: 3 consecutive failures → 1 hour cooldown per source.
 
@@ -146,7 +107,7 @@ Circuit breaker: 3 consecutive failures → 1 hour cooldown per source.
 
 ```mermaid
 flowchart LR
-    Browser[React App] -->|HTTPS| Nginx
+    Browser[React App] -->|HTTPS| Traefik --> Nginx
     Nginx -->|proxy_pass| FastAPI
 
     subgraph FastAPI
@@ -218,155 +179,39 @@ classDiagram
 
 ## Authentication Flow
 
-Two access tiers: guest tokens for public read-only access, and full auth (OTP + WebAuthn) for protected features.
+The web is public and guest-only: no accounts, no login (ADR-002).
 
 ```mermaid
 sequenceDiagram
-    participant U as User
-    participant F as Frontend
+    participant F as Frontend / MCP server
     participant A as API
-    participant R as Resend
-    participant DB as PostgreSQL
 
-    Note over U,DB: Guest Access (automatic)
-    F->>A: POST /auth/guest
+    F->>A: POST /api/auth/guest
     A-->>F: access_token (role=guest, 24h TTL)
-    Note over F: Read-only access to items, search, stats
-
-    Note over U,DB: Method 1 — Email OTP (primary)
-    U->>F: Enter email
-    F->>A: POST /auth/otp/request
-    A->>R: Send OTP email
-    A->>DB: Store OTP code (10min TTL)
-    R-->>U: Email with 6-digit code
-    U->>F: Enter code
-    F->>A: POST /auth/otp/verify
-    A->>DB: Verify code + upsert user
-    A-->>F: access_token + refresh_token
-
-    Note over U,DB: Method 2 — WebAuthn Passkey
-    U->>F: Click "Login with passkey"
-    F->>A: POST /auth/webauthn/login/options
-    A-->>F: Challenge
-    F->>U: Biometric prompt
-    U-->>F: Signed assertion
-    F->>A: POST /auth/webauthn/login/verify
-    A->>DB: Verify credential + update sign_count
-    A-->>F: access_token + refresh_token
+    F->>A: GET /api/... (Authorization: Bearer)
+    A-->>F: Read-only data
+    F->>A: POST /api/chat
+    A-->>F: 401 GUEST_NOT_ALLOWED
 ```
 
-## Database Schema
-
-```mermaid
-erDiagram
-    news_items {
-        uuid id PK
-        text title
-        text summary
-        text url
-        varchar source
-        varchar topic
-        float relevance_score
-        float composite_score
-        float credibility_score
-        bool trending
-        timestamptz published_at
-        timestamptz created_at
-        text content_hash UK
-        tsvector search_vector
-    }
-
-    item_embeddings {
-        uuid item_id PK,FK
-        text model PK
-        vector embedding "vector(512)"
-        timestamptz created_at
-    }
-
-    daily_briefings {
-        date date PK
-        int total_items
-        jsonb sources_used
-        float duration_seconds
-    }
-
-    users {
-        uuid id PK
-        text email UK
-        varchar role "admin | reader"
-        timestamptz last_login_at
-    }
-
-    otp_codes {
-        serial id PK
-        text email
-        varchar code "6 digits"
-        timestamptz expires_at
-        bool used
-    }
-
-    webauthn_credentials {
-        uuid id PK
-        uuid user_id FK
-        bytea credential_id UK
-        bytea public_key
-        int sign_count
-    }
-
-    raw_extractions {
-        uuid id PK
-        varchar source
-        varchar source_id
-        jsonb raw_json
-    }
-
-    pipeline_runs {
-        uuid id PK
-        timestamptz started_at
-        float duration_seconds
-        varchar status "success | empty | error"
-        jsonb sources
-        int items_stored
-    }
-
-    news_items ||--o{ item_embeddings : "has embeddings"
-    users ||--o{ webauthn_credentials : "has passkeys"
-    users ||--o{ otp_codes : "has OTP codes"
-```
-
-### Key Indexes
-
-| Table | Index | Type | Purpose |
-|-------|-------|------|---------|
-| news_items | content_hash | UNIQUE | Deduplication |
-| news_items | search_vector | GIN | Full-text search |
-| news_items | effective_date | B-tree DESC | Feed ordering |
-| news_items | trending + date | Partial B-tree | Trending queries |
-| news_items | composite_score | B-tree | Feed ranking |
-| item_embeddings | embedding | HNSW (cosine) | Vector similarity |
-| webauthn_credentials | credential_id | UNIQUE | Passkey lookup |
+Nothing currently issues non-guest tokens, so `/api/chat` is not reachable from the web.
 
 ## Security Model
 
-- **Auth**: Guest tokens (public, read-only, 24h TTL) + Passwordless OTP + WebAuthn passkeys → JWT (30min access + 7d refresh with rotation)
-- **Access tiers**: Public endpoints use `require_auth_or_guest`, protected endpoints (chat, settings) use `require_auth`
+- **Auth**: guest JWTs (read-only, 24h TTL). Read endpoints use `require_auth_or_guest`; chat uses `require_auth`, which rejects guests
 - **SSRF**: All external URL fetches check for private IP ranges
 - **Headers**: X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy, HSTS
 - **Body limit**: 1MB max request body (ASGI middleware)
-- **Rate limiting**: JWT-aware slowapi — guest by `jti` (30 req/min), user by `sub` (120 req/min), fallback to IP
+- **Rate limiting**: slowapi per client IP, 10-30 req/min depending on the route; Traefik also limits `/ai-news/mcp`
 - **Scanner blocking**: Nginx returns 444 (connection drop) for wp-admin, phpMyAdmin, .env, .git probes
-- **Secrets**: `.env` file, never committed, validated at startup (fail-fast on insecure defaults)
+- **Secrets**: `.env` file, never committed, `JWT_SECRET` validated at startup (fail-fast on insecure defaults)
 - **Scanning**: bandit in CI, ruff security rules (S-series)
-- **Network**: Nginx/Traefik TLS termination, HTTPS via Let's Encrypt
+- **Network**: Traefik TLS termination, HTTPS via Let's Encrypt
 
 ## Observability
 
 - **Logging**: structlog JSON with `correlation_id` per pipeline run / API request
-- **Metrics**: Prometheus counters and histograms at `/metrics` (localhost only)
-  - `api_requests_total`, `api_request_duration_seconds`
-  - `pipeline_runs_total`, `pipeline_duration_seconds`
-  - Per-extractor duration, items stored, classification duration
-  - Embedding failures, validation failures
+- **Metrics**: Prometheus counters and histograms at `/metrics` of the `api` service, not routed by its nginx. `pipeline-cron` does not expose metrics
 - **Run tracking**: Per-stage stats (items extracted/deduped/filtered/stored, failures, duration) persisted to the `pipeline_runs` table on every pipeline run; surfaced via the admin API (audit, freshness, pipeline-runs). No push-alert channel — observability is pull-based.
 
 ## Feed Algorithm
@@ -376,7 +221,7 @@ The feed ranking system replaces simple chronological ordering with quality-awar
 ```mermaid
 flowchart TD
     subgraph "Composite Score (per item)"
-        V[Velocity<br/>stars/hr, points/hr<br/>weight: 0.35]
+        V[Velocity<br/>stars/day, points/hr<br/>weight: 0.35]
         R[Relevance<br/>LLM score<br/>weight: 0.30]
         T[Recency<br/>48h decay<br/>weight: 0.20]
         TP[Topic<br/>bonus for trending topics<br/>weight: 0.15]
@@ -384,9 +229,9 @@ flowchart TD
     end
 
     subgraph "Feed Builder (query-time)"
-        CAN[Fetch Candidates<br/>limit × 5 pool] --> COL[Variant Collapse<br/>HF model dedup]
-        COL --> LR[Live Rescore<br/>fresh composite_score]
-        LR --> MMR[MMR Diversification<br/>λ=0.7 quality vs diversity]
+        CAN[Fetch Candidates<br/>limit × 5 pool<br/>48h → 72h → 168h] --> LR[Live Rescore<br/>fresh composite_score]
+        LR --> COL[Variant Collapse<br/>HF model dedup]
+        COL --> MMR[MMR Diversification<br/>λ=0.7 quality vs diversity]
         MMR --> PAG[Paginate<br/>offset + limit]
     end
 
@@ -399,16 +244,13 @@ flowchart TD
 flowchart LR
     PUSH[Push to main] --> LINT[Lint<br/>ruff check + format]
     PUSH --> TYPE[Type Check<br/>pyright]
+    PUSH --> FRONT[Frontend<br/>lint + test + build]
     LINT & TYPE --> TEST[Unit Tests<br/>pytest + coverage ≥80%]
     TEST --> INT[Integration<br/>+ Security Tests]
-    INT --> DEPLOY[Deploy<br/>Coolify webhook]
+    INT & FRONT --> DEPLOY[Deploy<br/>Coolify webhook]
     DEPLOY --> COOLIFY[Coolify rebuilds<br/>Docker containers]
 
     style DEPLOY fill:#2d6a4f,color:#fff
 ```
 
 **Kill switch**: `COOLIFY_DEPLOY_ENABLED` GitHub Variable (set to `false` to disable auto-deploy).
-
----
-
-*See also: [Architecture, File Map & API Reference](agents.md) for the complete file map, endpoint reference, and DB schema details.*

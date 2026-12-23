@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore:
+    paths-ignore: &docs-only
       - '*.md'
       - 'docs/**'
       - 'mkdocs.yml'
@@ -12,13 +12,7 @@ on:
       - '.gitignore'
   pull_request:
     branches: [main]
-    paths-ignore:
-      - '*.md'
-      - 'docs/**'
-      - 'mkdocs.yml'
-      - '.github/workflows/docs.yml'
-      - 'LICENSE'
-      - '.gitignore'
+    paths-ignore: *docs-only
 
 env:
   PYTHON_VERSION: "3.12"
@@ -29,12 +23,15 @@ jobs:
     name: Lint & Format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - &checkout
+        uses: actions/checkout@v4
+      - &setup-python
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-      - run: pip install -e ".[api,pipeline,dev]"
+      - &install
+        run: pip install -e ".[api,pipeline,dev]"
       - name: Ruff check
         run: ruff check .
       - name: Ruff format
@@ -46,21 +43,33 @@ jobs:
     name: Type Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-      - run: pip install -e ".[api,pipeline,dev]"
+      - *checkout
+      - *setup-python
+      - *install
       - name: Pyright
         run: pyright .
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    # Same build image as frontend/Dockerfile
+    container: oven/bun:1-alpine
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - *checkout
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run test
+      - run: bun run build
 
   # ── Stage 2: Tests (need DB, wait for lint + typecheck) ─────────
   test:
     name: Unit Tests & Migrations
     needs: [lint, typecheck]
     runs-on: ubuntu-latest
-    services:
+    services: &postgres
       postgres:
         image: pgvector/pgvector:pg16
         env:
@@ -74,17 +83,13 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 5
-    env:
+    env: &test-env
       DATABASE_URL: postgresql+asyncpg://ainews:testpassword@localhost:5432/ainews_test
       DATABASE_URL_SYNC: postgresql://ainews:testpassword@localhost:5432/ainews_test
-      TESTING: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-      - run: pip install -e ".[api,pipeline,dev]"
+      - *checkout
+      - *setup-python
+      - *install
       - name: Alembic migrate
         run: alembic upgrade head
       - name: Alembic check (no drift)
@@ -99,31 +104,12 @@ jobs:
     name: Integration & Security Tests
     needs: [test]
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: pgvector/pgvector:pg16
-        env:
-          POSTGRES_DB: ainews_test
-          POSTGRES_USER: ainews
-          POSTGRES_PASSWORD: testpassword
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 5
-    env:
-      DATABASE_URL: postgresql+asyncpg://ainews:testpassword@localhost:5432/ainews_test
-      DATABASE_URL_SYNC: postgresql://ainews:testpassword@localhost:5432/ainews_test
-      TESTING: "1"
+    services: *postgres
+    env: *test-env
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-      - run: pip install -e ".[api,pipeline,dev]"
+      - *checkout
+      - *setup-python
+      - *install
       - name: Alembic migrate
         run: alembic upgrade head
       - name: Integration tests
@@ -134,7 +120,7 @@ jobs:
   # ── Stage 4: Deploy (only on main, after all tests pass) ──────
   deploy:
     name: Deploy to Coolify
-    needs: [integration]
+    needs: [integration, frontend]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.COOLIFY_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:

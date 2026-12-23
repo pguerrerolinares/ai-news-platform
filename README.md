@@ -12,8 +12,8 @@ vectoriales, y las sirve a traves de una API REST + frontend React.
 - **Clasificacion inteligente** — two-phase: keyword pre-filter (>=3 matches auto-accept, 0 reject) + LLM para ambiguos. Fuzzy event dedup entre sources
 - **Feed con ranking** — composite scoring (velocidad + relevancia + recencia), variant collapse para modelos HF duplicados, diversificacion MMR
 - **Busqueda full-text** (PostgreSQL tsvector) + **busqueda semantica** (pgvector 512-dim cosine similarity)
-- **Chat RAG** — preguntas sobre las noticias con respuestas basadas en contexto via SSE streaming
-- **Autenticacion** — OTP por email (Resend API) + WebAuthn passkeys
+- **Chat RAG** — preguntas sobre las noticias con respuestas via SSE streaming (solo API, no accesible desde la web)
+- **Acceso publico** — tokens de invitado de solo lectura, sin registro ni login
 - **Dedup persistente** — URL hash unique index + title similarity contra DB (cross-source, cross-tier)
 - **Observabilidad** — pipeline_runs table con stats por etapa, admin API endpoints (audit, freshness, pipeline-runs)
 - **Pipeline programado** — 5 tiers de frecuencia (15min / 30min / 60min / 4h / diario) con circuit breaker y seen filter
@@ -27,7 +27,7 @@ vectoriales, y las sirve a traves de una API REST + frontend React.
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, Shadcn UI |
 | LLM | Anthropic (Claude Haiku 5.5) |
 | Embeddings | OpenAI text-embedding-3-small (512 dims) |
-| Infra | Docker Compose, Nginx, Coolify, Hetzner VPS (4GB) |
+| Infra | Docker Compose, Traefik, Nginx, Coolify, Hetzner VPS (4GB) |
 | CI/CD | GitHub Actions → Coolify webhook auto-deploy |
 | Observabilidad | structlog (JSON), Prometheus, pipeline_runs table, admin API |
 
@@ -36,7 +36,7 @@ vectoriales, y las sirve a traves de una API REST + frontend React.
 ```bash
 # Clonar y configurar
 git clone <repo> && cd ai-news-platform
-cp .env.example .env  # Rellenar secretos
+cp .env.example .env  # Rellenar secretos (JWT_SECRET de 32+ caracteres)
 
 # Entorno de desarrollo
 python -m venv .venv && source .venv/bin/activate
@@ -44,32 +44,30 @@ pip install -e ".[api,pipeline,dev]"
 
 # Base de datos
 docker compose up db -d
+set -a && source .env && set +a   # Alembic no lee .env
 alembic upgrade head
 
 # API
 uvicorn src.api.app:app --reload --port 8000
 
 # Frontend
-cd frontend && npm install && npm run dev
+cd frontend && bun install && bun run dev
 
 # Pipeline (ejecucion manual)
 python -m src.main
 ```
 
-### Produccion (Docker)
+### Produccion
 
-```bash
-docker compose up -d                                          # db + api + nginx
-docker compose --profile cron up -d pipeline-cron             # pipeline programado
-docker compose --profile pipeline run --rm pipeline           # ejecucion unica
-```
+Coolify despliega `docker-compose.coolify.yml` en cada push a `main` con la CI en verde. Ver
+[`docs/runbooks/deployment.md`](docs/runbooks/deployment.md).
 
 ## Estructura del proyecto
 
 ```
 ai-news-platform/
 ├── src/
-│   ├── api/           # FastAPI app, auth, routes (40+ endpoints)
+│   ├── api/           # FastAPI app, auth, routes
 │   ├── extractors/    # 9 extractors (HN, HN-leading, arXiv, Reddit, RSS, GitHub Trending, GitHub Search, HF, WebScraper)
 │   ├── classifiers/   # Two-phase (keyword→LLM), fuzzy event dedup
 │   ├── validators/    # Credibility validation
@@ -78,11 +76,11 @@ ai-news-platform/
 │   ├── rag/           # Embeddings (512-dim), retriever, chat service (SSE)
 │   ├── mcp/           # MCP server + client
 │   └── core/          # Config, models, database, logging, metrics
-├── frontend/          # React 19 + Vite + Shadcn UI (10 paginas)
-├── tests/             # 1,179+ tests (unit + integration + E2E Playwright), 92% coverage
-├── alembic/           # 17 migraciones de DB
+├── frontend/          # React 19 + Vite + Shadcn UI
+├── tests/             # Unit, integration y security
+├── alembic/           # Migraciones de DB
 ├── docs/              # Arquitectura, ADRs, planes, runbooks
-└── scripts/           # Backup, health check, rescore
+└── scripts/           # Backup, health checks, rescore, backfill
 ```
 
 ## Servidor MCP
@@ -131,6 +129,7 @@ El endpoint tiene rate limiting por IP del cliente (3 req/s, burst 10). Detalles
 ruff check . && ruff format --check .   # Lint + formato
 pyright .                                # Type checking
 pytest tests/ -x --timeout=30           # Tests
+(cd frontend && bun run lint && bun run test && bun run build)
 bandit -r src/                           # Seguridad
 ```
 
@@ -144,15 +143,17 @@ bandit -r src/                           # Seguridad
 
 ## Numeros
 
+A 2026-12-23:
+
 | Metrica | Valor |
 |---------|-------|
-| Commits | 592 |
-| Backend (Python) | ~9,500 LOC |
-| Frontend (TypeScript) | ~6,900 LOC |
-| Tests | ~18,600 LOC |
-| Tests passing | 1,179+ |
-| Coverage | 92% |
-| Design docs | ~110 |
+| Commits | ~750 |
+| Backend (Python) | ~9,800 LOC |
+| Frontend (TypeScript) | ~4,000 LOC |
+| Tests | ~19,800 LOC |
+| Tests passing | ~1,300 |
+| Coverage | 93% |
+| Design docs | ~150 |
 | Codigo humano | 0 lineas |
 
 ## Licencia

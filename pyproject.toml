@@ -64,10 +64,8 @@ dev = [
     "bandit~=1.8.0",
     # HTTP mocking
     "respx~=0.22.0",
-    # Factory for test data
-    "factory-boy~=3.3.0",
-    # E2E browser testing
-    "pytest-playwright~=0.6.0",
+    # Admin screenshot (scripts/capture_admin_health.py)
+    "playwright~=1.40",
 ]
 
 docs = [
@@ -132,7 +130,6 @@ asyncio_mode = "auto"
 timeout = 30
 markers = [
     "integration: marks tests that require external services (deselect with '-m \"not integration\"')",
-    "e2e: marks Playwright browser tests (deselect with '-m \"not e2e\"')",
     "security: marks penetration-style security tests (deselect with '-m \"not security\"')",
 ]
 
@@ -141,7 +138,6 @@ skips = ["B104", "B105", "B107"]
 
 [tool.coverage.run]
 source = ["src"]
-omit = []
 
 [tool.coverage.report]
 fail_under = 80

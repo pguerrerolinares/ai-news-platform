@@ -1,12 +1,8 @@
 # Troubleshooting
 
-> **Compose vigente**: producción corre con `docker-compose.coolify.yml` (Coolify +
-> Traefik), no con el `docker-compose.yml` standalone (nginx/certbot propios) que
-> asumen los comandos `docker compose` de abajo — ver `docs/runbooks/deployment.md`.
-> Contra Coolify no hay servicios `nginx` ni `certbot`: TLS y routing los maneja
-> Traefik (ver "Troubleshooting: Coolify + Traefik" en `docs/runbooks/deployment.md`),
-> y el frontend sirve su propio nginx interno
-> (`docker compose -f docker-compose.coolify.yml logs frontend`).
+> Los comandos `docker compose ...` de abajo son para el stack de producción: ejecútalos con
+> `docker compose -f docker-compose.coolify.yml ...` o contra los contenedores que crea Coolify (`docker ps`). TLS y routing
+> los lleva Traefik (ver "Troubleshooting: Coolify + Traefik" en `docs/runbooks/deployment.md`).
 
 ## Common Issues
 
@@ -16,7 +12,7 @@
 **Fixes**:
 1. Check PostgreSQL is running: `docker compose ps db`
 2. Check logs: `docker compose logs db`
-3. Verify `.env` credentials match docker-compose.yml
+3. Verify the credentials in Coolify match the ones the volume was created with (see `docs/runbooks/deployment.md`)
 4. Test connection: `docker compose exec db psql -U ainews ainews -c "SELECT 1"`
 
 ### Pipeline Returns 0 Items
@@ -24,8 +20,8 @@
 
 **Fixes**:
 1. Check source API is accessible from VPS: `curl -sf https://hn.algolia.com/api/v1/search?query=AI`
-2. Check pipeline logs: `docker compose --profile pipeline logs pipeline`
-3. Run manually with debug: `DEBUG=true docker compose --profile pipeline run --rm pipeline`
+2. Check pipeline logs: `docker compose logs pipeline-cron`
+3. Run once by hand: `docker compose exec pipeline-cron python -m src.main`
 4. Verify extractor config in `.env` (queries, time windows)
 
 ### Deploy Failed / Health Check Timeout
@@ -33,10 +29,10 @@
 
 **Fixes**:
 1. Check API logs: `docker compose logs api --tail=50`
-2. Check if port 8000 is in use: `docker compose ps`
-3. Run health check manually: `curl -sf http://localhost:8000/health`
+2. Check container status: `docker compose ps`
+3. Run health check manually: `docker compose exec api curl -sf http://localhost:8000/health` (the port is not published on the host)
 4. Check if migration failed: `docker compose exec api alembic current`
-5. Rollback: `cat .prev_version` then `git checkout <SHA> -- . && docker compose up -d api`
+5. Rollback: see `docs/runbooks/deployment.md`
 
 ### Alembic Migration Failed
 **Symptom**: `alembic upgrade head` errors
@@ -100,20 +96,18 @@ time, or `tracemalloc`) rather than raising the limit again.
 ### SSL Certificate Renewal Failed
 **Symptom**: Browser shows certificate expired
 
-**Fixes**:
-```bash
-docker compose --profile certbot run certbot renew
-docker compose restart nginx
-```
+**Fix**: Traefik renews the certificates; check its logs with `docker logs coolify-proxy` and restart the proxy in Coolify
+(Servers → localhost → Proxy).
 
 ## Log Locations
 
 | Service | Command |
 |---------|---------|
 | API | `docker compose logs api` |
-| Pipeline | `docker compose --profile pipeline logs pipeline` |
+| Pipeline | `docker compose logs pipeline-cron` |
 | Database | `docker compose logs db` |
-| Nginx | `docker compose logs nginx` |
+| Frontend (nginx) | `docker compose logs frontend` |
+| MCP | `docker compose logs mcp` |
 
 ## Useful Commands
 
@@ -134,5 +128,5 @@ docker compose exec db psql -U ainews ainews -c "SELECT source, count(*) FROM ne
 docker compose exec db psql -U ainews ainews -c "SELECT title, source, created_at FROM news_items ORDER BY created_at DESC LIMIT 10"
 
 # Run one-off pipeline
-docker compose --profile pipeline run --rm pipeline
+docker compose exec pipeline-cron python -m src.main
 ```
