@@ -17,17 +17,6 @@ _SUFFIXES = re.compile(
 # Parameter size pattern: -0.8B, -7B, -27B, -397B-A17B, -35B-A3B, etc.
 _PARAM_SIZE = re.compile(r"-\d+\.?\d*B(-A\d+\.?\d*B)?", re.IGNORECASE)
 
-# Known re-upload publishers (strip these to find base model name)
-_QUANT_PUBLISHERS = frozenset(
-    {
-        "unsloth",
-        "thebloke",
-        "bartowski",
-        "turboderp",
-        "mradermacher",
-    }
-)
-
 
 def normalize_model_name(title: str) -> str | None:
     """Extract normalized base model name from a HuggingFace title.
