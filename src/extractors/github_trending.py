@@ -57,8 +57,10 @@ def _parse_trending_html(html_content: str) -> list[dict]:
         lang_match = re.search(r'itemprop="programmingLanguage">(.*?)</span>', row)
         language = lang_match.group(1).strip() if lang_match else None
 
-        # Extract total stars (first Link with number)
-        stars_match = re.search(r'href="/[^"]+/stargazers"[^>]*>\s*([\d,]+)\s*</a>', row)
+        # Extract total stars: the link holds an <svg> icon and then the number
+        stars_link = re.search(r'href="/[^"]+/stargazers"[^>]*>(.*?)</a>', row, re.DOTALL)
+        stars_text = re.sub(r"<[^>]*>", "", stars_link.group(1)) if stars_link else ""
+        stars_match = re.search(r"([\d,]+)", stars_text)
         total_stars = int(stars_match.group(1).replace(",", "")) if stars_match else 0
 
         # Extract stars today
@@ -103,7 +105,9 @@ class GitHubTrendingExtractor(BaseExtractor):
                 async with httpx.AsyncClient(timeout=30) as client:
                     resp = await client.get(
                         TRENDING_URL,
-                        params={"since": "daily", "spoken_language_code": "en"},
+                        # No spoken_language_code: "en" returns old, slow-moving repos
+                        # instead of the ones that are trending.
+                        params={"since": "daily"},
                         headers={"User-Agent": "AI-News-Platform/1.0"},
                     )
                     resp.raise_for_status()
@@ -116,6 +120,12 @@ class GitHubTrendingExtractor(BaseExtractor):
                 logger.warning(
                     "github_trending_parse_empty",
                     response_length=len(resp.text),
+                    hint="HTML structure may have changed",
+                )
+            if all_repos and not any(r["total_stars"] for r in all_repos):
+                logger.warning(
+                    "github_trending_stars_missing",
+                    total_trending=len(all_repos),
                     hint="HTML structure may have changed",
                 )
             ai_repos = [r for r in all_repos if _is_ai_related(r)]
