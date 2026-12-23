@@ -97,6 +97,11 @@ class TestExtractLinksFromHtml:
         assert len(links) == 1
         assert "real" in links[0]
 
+    def test_strips_space_left_by_an_empty_fragment(self):
+        """urljoin drops the bare "#" but keeps the space before it."""
+        links = _extract_links_from_html('<a href="/blog/post #">Post</a>', "https://example.com")
+        assert links == ["https://example.com/blog/post"]
+
     def test_handles_invalid_html(self):
         links = _extract_links_from_html("not html at all {{{{", "https://example.com")
         assert links == []

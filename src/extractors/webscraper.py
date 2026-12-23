@@ -67,7 +67,8 @@ def _extract_links_from_html(raw_html: str, base_url: str) -> list[str]:
         href = anchor.get("href", "").strip()
         if not href or href.startswith(("#", "javascript:", "mailto:")):
             continue
-        links.append(urljoin(base_url, href))
+        # urljoin drops an empty "#" or "?" but keeps the space before it.
+        links.append(urljoin(base_url, href).strip())
 
     return links
 
