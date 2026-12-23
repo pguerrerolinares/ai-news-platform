@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from src.core.models import (
-    VALID_SOURCES,
     VALID_TOPICS,
     Base,
     DailyBriefing,
@@ -35,28 +34,6 @@ class TestValidTopics:
 
     def test_valid_topics_length(self):
         assert len(VALID_TOPICS) == 7
-
-
-class TestValidSources:
-    """Ensure the VALID_SOURCES tuple matches the expected sources."""
-
-    def test_valid_sources_is_tuple(self):
-        assert isinstance(VALID_SOURCES, tuple)
-
-    def test_valid_sources_contains_expected(self):
-        expected = {
-            "hackernews",
-            "arxiv",
-            "reddit",
-            "rss",
-            "github",
-            "huggingface",
-            "webscraper",
-        }
-        assert set(VALID_SOURCES) == expected
-
-    def test_valid_sources_length(self):
-        assert len(VALID_SOURCES) == 7
 
 
 # ---------------------------------------------------------------------------

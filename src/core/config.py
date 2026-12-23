@@ -9,6 +9,11 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _csv(value: str) -> list[str]:
+    """Split a comma-separated setting, dropping blanks."""
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -150,56 +155,52 @@ class Settings(BaseSettings):
     log_format: str = "json"  # json or console
 
     @property
-    def jwt_expire_minutes(self) -> int:
-        return self.jwt_access_expire_minutes
-
-    @property
     def enabled_sources_list(self) -> list[str]:
-        return [s.strip() for s in self.enabled_sources.split(",") if s.strip()]
+        return _csv(self.enabled_sources)
 
     @property
     def topics_list(self) -> list[str]:
-        return [t.strip() for t in self.topics.split(",") if t.strip()]
+        return _csv(self.topics)
 
     @property
     def hn_search_queries_list(self) -> list[str]:
-        return [q.strip() for q in self.hn_search_queries.split(",") if q.strip()]
+        return _csv(self.hn_search_queries)
 
     @property
     def hn_authoritative_domains_list(self) -> list[str]:
-        return [d.strip().lower() for d in self.hn_authoritative_domains.split(",") if d.strip()]
+        return _csv(self.hn_authoritative_domains.lower())
 
     @property
     def arxiv_categories_list(self) -> list[str]:
-        return [c.strip() for c in self.arxiv_categories.split(",") if c.strip()]
+        return _csv(self.arxiv_categories)
 
     @property
     def arxiv_keywords_list(self) -> list[str]:
-        return [k.strip() for k in self.arxiv_keywords.split(",") if k.strip()]
+        return _csv(self.arxiv_keywords)
 
     @property
     def reddit_subreddits_list(self) -> list[str]:
-        return [s.strip() for s in self.reddit_subreddits.split(",") if s.strip()]
+        return _csv(self.reddit_subreddits)
 
     @property
     def rss_feeds_list(self) -> list[str]:
-        return [f.strip() for f in self.rss_feeds.split(",") if f.strip()]
+        return _csv(self.rss_feeds)
 
     @property
     def github_search_queries_list(self) -> list[str]:
-        return [q.strip() for q in self.github_search_queries.split(",") if q.strip()]
+        return _csv(self.github_search_queries)
 
     @property
     def webscraper_urls_list(self) -> list[str]:
-        return [u.strip() for u in self.webscraper_urls.split(",") if u.strip()]
+        return _csv(self.webscraper_urls)
 
     @property
     def cors_origins_list(self) -> list[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        return _csv(self.cors_origins)
 
     @property
     def trusted_news_domains_list(self) -> list[str]:
-        return [d.strip() for d in self.trusted_news_domains.split(",") if d.strip()]
+        return _csv(self.trusted_news_domains)
 
 
 @lru_cache

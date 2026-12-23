@@ -30,7 +30,6 @@ os.environ.setdefault(
     "DATABASE_URL_SYNC",
     "postgresql://ainews:ainews@localhost:5432/ainews_test",
 )
-os.environ["TESTING"] = "1"
 os.environ["DEBUG"] = "true"
 
 from src.core.config import get_settings  # must be after env setup

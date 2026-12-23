@@ -13,6 +13,9 @@ from fastapi.responses import JSONResponse
 from prometheus_client import generate_latest
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from sqlalchemy import text
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.api.errors import APIError, api_error_handler, http_exception_handler
 from src.api.ratelimit import get_client_ip
@@ -32,8 +35,6 @@ from src.core.metrics import api_request_duration_seconds, api_requests_total
 
 logger = get_logger(__name__)
 
-type ASGIApplication = object
-
 
 class SecurityHeadersMiddleware:
     """ASGI middleware that adds standard security headers to every response."""
@@ -46,17 +47,17 @@ class SecurityHeadersMiddleware:
         (b"x-xss-protection", b"0"),
     ]
 
-    def __init__(self, app: ASGIApplication) -> None:
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
-    async def __call__(self, scope: dict, receive: object, send: object) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
         is_debug = get_settings().debug
 
-        async def _send_with_headers(message: dict) -> None:
+        async def _send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
                 headers.extend(self._HEADERS)
@@ -76,10 +77,10 @@ _MAX_BODY_SIZE = 1_048_576  # 1MB
 class BodySizeLimitMiddleware:
     """ASGI middleware that rejects request bodies larger than _MAX_BODY_SIZE."""
 
-    def __init__(self, app: ASGIApplication) -> None:
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
-    async def __call__(self, scope: dict, receive: object, send: object) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -162,21 +163,22 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await close_db()
 
 
+settings = get_settings()
+
 app = FastAPI(
     title="AI News Platform",
     description="AI News aggregation, classification, and search API",
     version="0.1.0",
     lifespan=lifespan,
-    docs_url="/api/docs" if get_settings().debug else None,
+    docs_url="/api/docs" if settings.debug else None,
     redoc_url=None,
 )
 
 # Security headers (must wrap CORS so headers appear on preflight too)
-app.add_middleware(SecurityHeadersMiddleware)  # type: ignore[arg-type]
-app.add_middleware(BodySizeLimitMiddleware)  # type: ignore[arg-type]
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(BodySizeLimitMiddleware)
 
 # CORS
-settings = get_settings()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -209,12 +211,12 @@ _UNLOGGED_PATHS = frozenset({"/health", "/metrics"})
 
 
 @app.middleware("http")
-async def metrics_middleware(request: Request, call_next: object) -> Response:
+async def metrics_middleware(request: Request, call_next: RequestResponseEndpoint) -> Response:
     """Track request metrics, add correlation ID and log the request with the client IP."""
     cid = set_correlation_id()
     start = time.monotonic()
 
-    response: Response = await call_next(request)  # type: ignore[misc]
+    response = await call_next(request)
 
     duration = time.monotonic() - start
     endpoint = request.url.path
@@ -243,7 +245,7 @@ async def health_check() -> JSONResponse:
     engine = get_engine()
     try:
         async with engine.connect() as conn:
-            await conn.execute(__import__("sqlalchemy").text("SELECT 1"))
+            await conn.execute(text("SELECT 1"))
         return JSONResponse(content={"status": "healthy", "database": "connected"})
     except Exception as exc:
         # Detail is logged server-side only; the response stays generic so the

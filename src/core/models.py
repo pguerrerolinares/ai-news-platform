@@ -40,16 +40,6 @@ VALID_TOPICS = (
     "regulation",
 )
 
-VALID_SOURCES = (
-    "hackernews",
-    "arxiv",
-    "reddit",
-    "rss",
-    "github",
-    "huggingface",
-    "webscraper",
-)
-
 
 class NewsItem(Base):
     __tablename__ = "news_items"

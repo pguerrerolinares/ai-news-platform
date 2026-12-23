@@ -52,9 +52,12 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
+# Same session as a context manager, for non-FastAPI use.
+get_async_session = asynccontextmanager(get_session)
+
+
 async def init_db() -> None:
     """Initialize database connection (call on startup)."""
-    get_engine()
     get_session_factory()
 
 
@@ -65,10 +68,3 @@ async def close_db() -> None:
         await _engine.dispose()
         _engine = None
         _session_factory = None
-
-
-@asynccontextmanager
-async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
-    """Standalone async session context manager (for non-FastAPI use)."""
-    async with get_session_factory()() as session:
-        yield session
