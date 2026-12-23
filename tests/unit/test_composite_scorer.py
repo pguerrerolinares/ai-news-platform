@@ -23,6 +23,18 @@ class TestComputeVelocity:
         )
         assert velocity == pytest.approx(500.0, rel=0.01)  # 14000/28
 
+    def test_github_trending_velocity_is_stars_today(self):
+        """Trending items are dated at capture, so total stars / age would always saturate."""
+        now = datetime(2026, 3, 1, tzinfo=UTC)
+        velocity = compute_velocity(
+            source="github",
+            score=140_000,
+            published_at=now,
+            metadata={"stars_today": 291},
+            now=now,
+        )
+        assert velocity == pytest.approx(291.0)
+
     def test_hackernews_velocity_points_per_hour(self):
         """HN velocity = points / hours_since_submission."""
         now = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)

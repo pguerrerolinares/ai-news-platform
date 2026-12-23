@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import httpx
+import pytest
 import respx
 
 from src.core.config import Settings
@@ -34,9 +35,12 @@ def _make_trending_html(repos: list[dict]) -> str:
         lang = ""
         if r.get("language"):
             lang = f'<span itemprop="programmingLanguage">{r["language"]}</span>'
+        # Same shape as the live page (2026-12): an <svg> icon sits before the number.
+        icon = '<svg aria-label="star" viewBox="0 0 16 16"><path d="M8 .25a.75 0 0"></path></svg>'
         stars_link = (
-            f'<a href="/{r["full_name"]}/stargazers" class="Link">'
+            f'<a href="/{r["full_name"]}/stargazers" class="Link">{icon}\n'
             f'  {r.get("total_stars", 0):,}</a>'
+            f'<a href="/{r["full_name"]}/forks" class="Link">{icon}\n  7</a>'
         )
         stars_today = f'{r.get("stars_today", 0):,} stars today' if r.get("stars_today") else ""
         rows.append(
@@ -141,6 +145,28 @@ class TestExtract:
         assert len(result) == 1
         assert "ai-tool" in result[0].title
         assert result[0].source == "github"
+
+    @respx.mock
+    async def test_does_not_filter_by_spoken_language(self):
+        """spoken_language_code=en returns old, slow-moving repos instead of the trending ones."""
+        route = respx.get(TRENDING_URL).mock(return_value=httpx.Response(200, text=""))
+        with patch("src.extractors.github_trending.get_settings", return_value=_mock_settings()):
+            await GitHubTrendingExtractor().extract()
+        assert dict(route.calls.last.request.url.params) == {"since": "daily"}
+
+    @respx.mock
+    @pytest.mark.parametrize(("stars", "warns"), [(0, True), (900, False)])
+    async def test_warns_when_no_repo_has_stars(self, stars, warns):
+        """A trending repo always has stars: all zeros means the markup changed."""
+        html = _make_trending_html([{"full_name": "o/ai-tool", "total_stars": stars}])
+        respx.get(TRENDING_URL).mock(return_value=httpx.Response(200, text=html))
+        with (
+            patch("src.extractors.github_trending.get_settings", return_value=_mock_settings()),
+            patch("src.extractors.github_trending.logger") as mock_logger,
+        ):
+            await GitHubTrendingExtractor().extract()
+        events = [call.args[0] for call in mock_logger.warning.call_args_list]
+        assert ("github_trending_stars_missing" in events) is warns
 
     @respx.mock
     async def test_source_name_is_github(self):

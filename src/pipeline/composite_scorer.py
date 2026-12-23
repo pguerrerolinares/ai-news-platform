@@ -54,6 +54,10 @@ def compute_velocity(
     metadata = metadata or {}
 
     if source in ("github", "github_search"):
+        # Trending already reports stars per day. Its items are dated at capture, so
+        # total stars / age would give every repo the maximum velocity.
+        if (stars_today := metadata.get("stars_today")) is not None:
+            return float(stars_today)
         # GitHub: stars / days since repo creation
         ref_date = source_created_at or published_at
         if ref_date is None:
