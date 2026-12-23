@@ -6,12 +6,15 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import openai
+import anthropic
+import httpx2
 import pytest
 
 from src.classifiers.base import ClassifiedItem
 from src.classifiers.llm import (
     BATCH_SIZE,
+    MAX_RETRIES,
+    REQUEST_TIMEOUT_SECONDS,
     LLMClassifier,
     LLMParseError,
     _build_prompt,
@@ -29,23 +32,29 @@ def _make_settings(**overrides) -> Settings:
     defaults = {
         "topics": "models,tools,papers,products,open_source,agents,regulation",
         "min_relevance_score": 0.8,
-        "openai_api_key": "test-key",
-        "openai_base_url": "https://api.test.com/v1",
-        "openai_model": "test-model",
+        "anthropic_api_key": "test-key",
+        "anthropic_model": "test-model",
     }
     defaults.update(overrides)
     return Settings(**defaults)
 
 
+def _response(text: str, stop_reason: str = "end_turn") -> SimpleNamespace:
+    """A Messages API response: thinking comes first, so text must be read by block type."""
+    return SimpleNamespace(
+        stop_reason=stop_reason,
+        content=[
+            SimpleNamespace(type="thinking", thinking=""),
+            SimpleNamespace(type="text", text=text),
+        ],
+    )
+
+
 def _make_mock_client(response_content: str) -> MagicMock:
-    """Create a mock AsyncOpenAI client that returns the given content."""
-    mock_client = MagicMock(spec=openai.AsyncOpenAI)
-    mock_message = SimpleNamespace(content=response_content)
-    mock_choice = SimpleNamespace(message=mock_message)
-    mock_response = SimpleNamespace(choices=[mock_choice])
-    mock_client.chat = MagicMock()
-    mock_client.chat.completions = MagicMock()
-    mock_client.chat.completions.create = AsyncMock(return_value=mock_response)
+    """Create a mock AsyncAnthropic client that returns the given content."""
+    mock_client = MagicMock(spec=anthropic.AsyncAnthropic)
+    mock_client.messages = MagicMock()
+    mock_client.messages.create = AsyncMock(return_value=_response(response_content))
     return mock_client
 
 
@@ -53,35 +62,21 @@ def _make_llm_response(items: list[dict]) -> str:
     return json.dumps(items)
 
 
-_CALL_OPTS: dict = {"temperature": 0.6, "extra_body": None}
-
-
-def _quota_error() -> openai.RateLimitError:
-    """Moonshot's 429 when the account is suspended for insufficient balance."""
-    return openai.RateLimitError(
-        message="Your account is suspended due to insufficient balance",
-        response=MagicMock(status_code=429),
-        body={"message": "insufficient balance", "type": "exceeded_current_quota_error"},
-    )
-
-
-def _config_errors() -> list[openai.APIStatusError]:
+def _config_errors() -> list[anthropic.APIStatusError]:
     """Errors that neither retries nor the keyword fallback can fix."""
     return [
-        openai.NotFoundError(
-            message="Not found the model kimi-latest or Permission denied",
-            response=MagicMock(status_code=404),
-            body=None,
+        anthropic.NotFoundError(
+            message="model not found", response=MagicMock(status_code=404), body=None
         ),
-        openai.BadRequestError(
-            message="invalid temperature: only 1 is allowed for this model",
-            response=MagicMock(status_code=400),
-            body=None,
+        anthropic.BadRequestError(
+            message="invalid parameter", response=MagicMock(status_code=400), body=None
         ),
-        openai.AuthenticationError(
+        anthropic.AuthenticationError(
             message="invalid api key", response=MagicMock(status_code=401), body=None
         ),
-        _quota_error(),
+        anthropic.EnforcedSpendLimitReachedError(
+            message="spend cap reached", response=MagicMock(status_code=429), body=None
+        ),
     ]
 
 
@@ -182,179 +177,92 @@ class TestBuildPrompt:
 # llm_call
 # ---------------------------------------------------------------------------
 class TestLlmCall:
-    async def test_successful_call(self):
+    async def test_returns_text_and_skips_thinking_blocks(self):
         client = _make_mock_client("test response")
-        result = await llm_call(client, "model", "system", "prompt", **_CALL_OPTS)
+        result = await llm_call(client, "model", "system", "prompt", effort="low")
         assert result == "test response"
-        client.chat.completions.create.assert_called_once()
+        client.messages.create.assert_awaited_once()
 
-    async def test_retries_on_rate_limit(self):
+    @pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens"])
+    async def test_incomplete_response_raises(self, stop_reason):
+        """Both arrive as HTTP 200; partial text must not pass as an answer."""
         client = _make_mock_client("")
-        client.chat.completions.create = AsyncMock(
-            side_effect=[
-                openai.RateLimitError(
-                    message="rate limited",
-                    response=MagicMock(status_code=429),
-                    body=None,
-                ),
-                SimpleNamespace(
-                    choices=[SimpleNamespace(message=SimpleNamespace(content="success"))]
-                ),
-            ]
-        )
-        with patch("src.classifiers.llm.asyncio.sleep", new_callable=AsyncMock):
-            result = await llm_call(client, "model", "system", "prompt", **_CALL_OPTS)
-        assert result == "success"
-        assert client.chat.completions.create.call_count == 2
+        client.messages.create = AsyncMock(return_value=_response("[]", stop_reason))
+        with pytest.raises(LLMParseError, match=stop_reason):
+            await llm_call(client, "model", "system", "prompt", effort="low")
 
-    async def test_retries_on_timeout(self):
-        client = _make_mock_client("")
-        client.chat.completions.create = AsyncMock(
-            side_effect=[
-                openai.APITimeoutError(request=MagicMock()),
-                SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))]),
-            ]
-        )
-        with patch("src.classifiers.llm.asyncio.sleep", new_callable=AsyncMock):
-            result = await llm_call(client, "model", "system", "prompt", **_CALL_OPTS)
-        assert result == "ok"
 
-    async def test_retries_on_connection_error(self):
-        client = _make_mock_client("")
-        client.chat.completions.create = AsyncMock(
-            side_effect=[
-                openai.APIConnectionError(request=MagicMock()),
-                SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))]),
-            ]
-        )
-        with patch("src.classifiers.llm.asyncio.sleep", new_callable=AsyncMock):
-            result = await llm_call(client, "model", "system", "prompt", **_CALL_OPTS)
-        assert result == "ok"
+def _wire_client(*responses: tuple[int, dict]) -> tuple[anthropic.AsyncAnthropic, list[dict]]:
+    """Real SDK client over a fake transport: checks the actual request and error mapping."""
+    sent: list[dict] = []
+    queue = list(responses)
 
-    async def test_exhausts_retries_and_raises(self):
-        client = _make_mock_client("")
-        exc = openai.RateLimitError(
-            message="rate limited",
-            response=MagicMock(status_code=429),
-            body=None,
-        )
-        client.chat.completions.create = AsyncMock(side_effect=exc)
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(json.loads(request.content))
+        status, body = queue.pop(0)
+        return httpx2.Response(status, json=body, headers={"retry-after-ms": "1"})
+
+    client = anthropic.AsyncAnthropic(
+        api_key="test-key",
+        max_retries=MAX_RETRIES,
+        http_client=anthropic.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(handler)),
+    )
+    return client, sent
+
+
+def _wire_error(error_type: str, **details: str) -> dict:
+    error = {"type": error_type, "message": "x", "details": details or None}
+    return {"type": "error", "error": error}
+
+
+_WIRE_OK = {
+    "id": "msg_1",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-haiku-5-5",
+    "content": [{"type": "text", "text": "[]"}],
+    "stop_reason": "end_turn",
+    "stop_sequence": None,
+    "usage": {"input_tokens": 1, "output_tokens": 1},
+}
+
+
+class TestAgainstRealSdk:
+    @pytest.fixture(autouse=True)
+    def _patch_settings(self):
         with (
-            patch("src.classifiers.llm.asyncio.sleep", new_callable=AsyncMock),
-            pytest.raises(openai.RateLimitError),
+            patch("src.classifiers.llm.get_settings", return_value=_make_settings()),
+            patch("src.classifiers.keyword.get_settings", return_value=_make_settings()),
         ):
-            await llm_call(client, "model", "system", "prompt", **_CALL_OPTS)
-        assert client.chat.completions.create.call_count == 5
+            yield
 
-    async def test_no_retry_on_other_api_error(self):
-        client = _make_mock_client("")
-        client.chat.completions.create = AsyncMock(
-            side_effect=openai.BadRequestError(
-                message="bad request",
-                response=MagicMock(status_code=400),
-                body=None,
-            )
-        )
-        with pytest.raises(openai.BadRequestError):
-            await llm_call(client, "model", "system", "prompt", **_CALL_OPTS)
-        assert client.chat.completions.create.call_count == 1
+    async def test_request_body(self):
+        client, sent = _wire_client((200, _WIRE_OK))
+        await LLMClassifier(client=client).classify([make_extracted_item()])
+        body = sent[0]
+        assert body["model"] == "test-model"
+        assert body["output_config"] == {"effort": "low"}
+        assert [m["role"] for m in body["messages"]] == ["user"]
+        assert "untrusted data" in body["system"]
+        # Haiku 5.5 rejects sampling parameters with a 400.
+        assert not {"temperature", "top_p", "top_k"} & body.keys()
 
-    async def test_passes_temperature_and_extra_body(self):
-        client = _make_mock_client("ok")
-        await llm_call(
-            client,
-            "kimi-k2.6",
-            "system",
-            "prompt",
-            temperature=0.6,
-            extra_body={"thinking": {"type": "disabled"}},
-        )
-        kwargs = client.chat.completions.create.call_args.kwargs
-        assert kwargs["model"] == "kimi-k2.6"
-        assert kwargs["temperature"] == pytest.approx(0.6)
-        assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
+    async def test_overload_is_retried(self):
+        client, sent = _wire_client((529, _wire_error("overloaded_error")), (200, _WIRE_OK))
+        assert await LLMClassifier(client=client).classify([make_extracted_item()]) == []
+        assert len(sent) == 2
 
-    async def test_no_retry_on_insufficient_balance(self):
-        """A suspended account is not a transient rate limit: retrying only burns time."""
-        client = _make_mock_client("")
-        client.chat.completions.create = AsyncMock(side_effect=_quota_error())
-        with (
-            patch("src.classifiers.llm.asyncio.sleep", new_callable=AsyncMock),
-            pytest.raises(openai.RateLimitError),
-        ):
-            await llm_call(client, "model", "system", "prompt", **_CALL_OPTS)
-        assert client.chat.completions.create.call_count == 1
+    async def test_no_credit_fails_the_run_without_retrying(self):
+        client, sent = _wire_client((402, _wire_error("billing_error")))
+        with pytest.raises(anthropic.APIStatusError):
+            await LLMClassifier(client=client).classify([make_extracted_item()])
+        assert len(sent) == 1
 
-
-# ---------------------------------------------------------------------------
-# Retry backoff
-# ---------------------------------------------------------------------------
-class TestRetryBackoff:
-    """Tests for retry constants and jitter."""
-
-    def test_max_retries_is_five(self):
-        from src.classifiers.llm import MAX_RETRIES
-
-        assert MAX_RETRIES == 5
-
-    def test_retry_backoff_has_four_elements(self):
-        from src.classifiers.llm import RETRY_BACKOFF
-
-        assert len(RETRY_BACKOFF) == 4
-        assert RETRY_BACKOFF == [2, 5, 15, 30]
-
-    async def test_jitter_applied_to_sleep(self):
-        """Verify sleep duration includes jitter (>= base wait)."""
-        mock_client = _make_mock_client("test")
-        mock_client.chat.completions.create = AsyncMock(
-            side_effect=[
-                openai.RateLimitError(
-                    message="rate limited",
-                    response=MagicMock(status_code=429, headers={}),
-                    body=None,
-                ),
-                openai.RateLimitError(
-                    message="rate limited",
-                    response=MagicMock(status_code=429, headers={}),
-                    body=None,
-                ),
-                openai.RateLimitError(
-                    message="rate limited",
-                    response=MagicMock(status_code=429, headers={}),
-                    body=None,
-                ),
-                openai.RateLimitError(
-                    message="rate limited",
-                    response=MagicMock(status_code=429, headers={}),
-                    body=None,
-                ),
-                SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))]),
-            ]
-        )
-        with patch("src.classifiers.llm.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
-            result = await llm_call(mock_client, "model", "system", "prompt", **_CALL_OPTS)
-        assert result == "ok"
-        assert mock_sleep.await_count == 4
-        for i, call in enumerate(mock_sleep.await_args_list):
-            base = [2, 5, 15, 30][i]
-            assert call.args[0] >= base
-
-    async def test_five_failures_exhausts_retries(self):
-        """After 5 failures, retries are exhausted and exception is raised."""
-        mock_client = _make_mock_client("test")
-        mock_client.chat.completions.create = AsyncMock(
-            side_effect=openai.RateLimitError(
-                message="rate limited",
-                response=MagicMock(status_code=429, headers={}),
-                body=None,
-            )
-        )
-        with (
-            patch("src.classifiers.llm.asyncio.sleep", new_callable=AsyncMock),
-            pytest.raises(openai.RateLimitError),
-        ):
-            await llm_call(mock_client, "model", "system", "prompt", **_CALL_OPTS)
-        assert mock_client.chat.completions.create.await_count == 5
+    async def test_spend_cap_429_fails_the_run(self):
+        cap = _wire_error("rate_limit_error", error_code="enforced_spend_limit_reached")
+        client, _ = _wire_client(*[(429, cap)] * (MAX_RETRIES + 1))
+        with pytest.raises(anthropic.EnforcedSpendLimitReachedError):
+            await LLMClassifier(client=client).classify([make_extracted_item()])
 
 
 # ---------------------------------------------------------------------------
@@ -511,50 +419,31 @@ class TestLLMClassifier:
                 for i in range(3)
             ]
         )
-        client.chat.completions.create = AsyncMock(
+        client.messages.create = AsyncMock(
             side_effect=[
-                SimpleNamespace(
-                    choices=[SimpleNamespace(message=SimpleNamespace(content=response))]
-                ),
-                SimpleNamespace(
-                    choices=[SimpleNamespace(message=SimpleNamespace(content=response2))]
-                ),
+                _response(response),
+                _response(response2),
             ]
         )
 
         results = await classifier.classify(items)
-        assert client.chat.completions.create.call_count == 2
+        assert client.messages.create.call_count == 2
         assert len(results) == BATCH_SIZE + 3
 
     @pytest.mark.parametrize("error", _config_errors(), ids=lambda e: type(e).__name__)
     async def test_config_or_account_error_raises_instead_of_fallback(self, error):
         """Retired model, bad params, bad key or no balance must fail the run, not degrade it."""
         client = _make_mock_client("")
-        client.chat.completions.create = AsyncMock(side_effect=error)
+        client.messages.create = AsyncMock(side_effect=error)
         classifier = LLMClassifier(client=client)
         items = [make_extracted_item(title="GPT-5 LLM achieves SOTA on MMLU benchmark")]
-        with (
-            patch("src.classifiers.llm.asyncio.sleep", new_callable=AsyncMock),
-            pytest.raises(type(error)),
-        ):
+        with pytest.raises(type(error)):
             await classifier.classify(items)
-
-    async def test_classify_sends_model_options_from_settings(self):
-        settings = _make_settings(
-            openai_temperature=0.6, openai_extra_body={"thinking": {"type": "disabled"}}
-        )
-        classifier, client = self._make_classifier(_make_llm_response([]))
-        with patch("src.classifiers.llm.get_settings", return_value=settings):
-            await classifier.classify([make_extracted_item()])
-        kwargs = client.chat.completions.create.call_args.kwargs
-        assert kwargs["model"] == "test-model"
-        assert kwargs["temperature"] == pytest.approx(0.6)
-        assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
 
     async def test_fallback_to_keyword_on_server_error(self):
         client = _make_mock_client("")
-        client.chat.completions.create = AsyncMock(
-            side_effect=openai.InternalServerError(
+        client.messages.create = AsyncMock(
+            side_effect=anthropic.InternalServerError(
                 message="internal error",
                 response=MagicMock(status_code=500),
                 body=None,
@@ -575,12 +464,12 @@ class TestLLMClassifier:
 
     async def test_fallback_on_rate_limit_exhaustion(self):
         client = _make_mock_client("")
-        exc = openai.RateLimitError(
+        exc = anthropic.RateLimitError(
             message="rate limited",
             response=MagicMock(status_code=429),
             body=None,
         )
-        client.chat.completions.create = AsyncMock(side_effect=exc)
+        client.messages.create = AsyncMock(side_effect=exc)
         classifier = LLMClassifier(client=client)
         items = [
             make_extracted_item(
@@ -589,8 +478,7 @@ class TestLLMClassifier:
                 score=100,
             ),
         ]
-        with patch("src.classifiers.llm.asyncio.sleep", new_callable=AsyncMock):
-            results = await classifier.classify(items)
+        results = await classifier.classify(items)
         # Should fall back to keyword classifier after retries exhausted
         assert len(results) >= 1
 
@@ -706,13 +594,14 @@ class TestLLMClassifier:
             # but we can test that _get_client creates one
             mock_instance = MagicMock()
             with patch(
-                "src.classifiers.llm.openai.AsyncOpenAI",
+                "src.classifiers.llm.anthropic.AsyncAnthropic",
                 return_value=mock_instance,
             ) as mock_cls:
                 client = classifier._get_client()
                 mock_cls.assert_called_once_with(
                     api_key="test-key",
-                    base_url="https://api.test.com/v1",
+                    max_retries=MAX_RETRIES,
+                    timeout=REQUEST_TIMEOUT_SECONDS,
                 )
                 assert client is mock_instance
 
@@ -793,16 +682,10 @@ class TestLLMClassifierEdgeCases:
 
         client = _make_mock_client(first_batch_response)
         # First call succeeds, second raises
-        client.chat.completions.create = AsyncMock(
+        client.messages.create = AsyncMock(
             side_effect=[
-                SimpleNamespace(
-                    choices=[
-                        SimpleNamespace(
-                            message=SimpleNamespace(content=first_batch_response),
-                        )
-                    ]
-                ),
-                openai.InternalServerError(
+                _response(first_batch_response),
+                anthropic.InternalServerError(
                     message="internal error",
                     response=MagicMock(status_code=500),
                     body=None,
@@ -813,7 +696,7 @@ class TestLLMClassifierEdgeCases:
         classifier = LLMClassifier(client=client)
         results = await classifier.classify(items)
 
-        assert client.chat.completions.create.call_count == 2
+        assert client.messages.create.call_count == 2
         # First batch: BATCH_SIZE LLM results; second batch: 2 items via keyword fallback
         # Keyword fallback may or may not classify items depending on keyword matches
         # But we should have at least the BATCH_SIZE from the first batch
@@ -822,8 +705,8 @@ class TestLLMClassifierEdgeCases:
     async def test_non_retryable_auth_error(self):
         """AuthenticationError is NOT retryable and NOT hidden by the fallback: 1 call, raises."""
         client = _make_mock_client("")
-        client.chat.completions.create = AsyncMock(
-            side_effect=openai.AuthenticationError(
+        client.messages.create = AsyncMock(
+            side_effect=anthropic.AuthenticationError(
                 message="invalid api key",
                 response=MagicMock(status_code=401),
                 body=None,
@@ -837,6 +720,6 @@ class TestLLMClassifierEdgeCases:
                 score=100,
             ),
         ]
-        with pytest.raises(openai.AuthenticationError):
+        with pytest.raises(anthropic.AuthenticationError):
             await classifier.classify(items)
-        assert client.chat.completions.create.call_count == 1
+        assert client.messages.create.call_count == 1

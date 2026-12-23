@@ -67,6 +67,7 @@ nav:
           - "ADR-004: MCP healthcheck y límite de memoria": adr/004-mcp-healthcheck-and-memory-limit.md
           - "ADR-005: Búsqueda FTS por prefijo": adr/005-search-prefix-fts.md
           - "ADR-006: Superficie MCP de descubrimiento": adr/006-mcp-superficie-descubrimiento.md
+          - "ADR-007: LLM en Anthropic (Claude Haiku 5.5)": adr/007-llm-anthropic-haiku.md
   - Frontend:
       - Frontend (React + Vite) Setup: frontend/setup.md
   - Runbooks:

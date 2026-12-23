@@ -19,8 +19,8 @@ from pathlib import Path
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import anthropic
 import httpx
-import openai
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
@@ -303,7 +303,7 @@ async def phase_classify(
                         flush=True,
                     )
                 return results
-            except (httpx.HTTPStatusError, openai.APIError) as exc:
+            except (httpx.HTTPStatusError, anthropic.APIError) as exc:
                 status = getattr(exc, "status_code", None) or getattr(
                     getattr(exc, "response", None), "status_code", 0
                 )

@@ -8,7 +8,7 @@ import pytest
 
 from src.classifiers.base import ClassifiedItem
 from src.extractors.base import ExtractedItem
-from src.pipeline.stages.classify import _warn_no_openai_api_key, run_classification
+from src.pipeline.stages.classify import _warn_no_llm_api_key, run_classification
 
 
 def _mock_settings(**overrides):
@@ -16,7 +16,7 @@ def _mock_settings(**overrides):
 
     defaults = {
         "enabled_sources": "hackernews",
-        "openai_api_key": "",
+        "anthropic_api_key": "",
     }
     defaults.update(overrides)
     return Settings(**defaults)
@@ -59,7 +59,7 @@ def _make_classified(item, topic="models"):
 class TestRunClassification:
     async def test_high_confidence_auto_accepted(self):
         """Items with >=3 keyword matches skip LLM."""
-        settings = _mock_settings(openai_api_key="sk-test")
+        settings = _mock_settings(anthropic_api_key="sk-test")
         item = _make_high_confidence_item()
 
         with patch("src.pipeline.stages.classify.get_settings", return_value=settings):
@@ -71,7 +71,7 @@ class TestRunClassification:
 
     async def test_no_match_auto_rejected(self):
         """Items with 0 keyword matches are rejected without LLM."""
-        settings = _mock_settings(openai_api_key="sk-test")
+        settings = _mock_settings(anthropic_api_key="sk-test")
         item = _make_no_match_item()
 
         with patch("src.pipeline.stages.classify.get_settings", return_value=settings):
@@ -81,7 +81,7 @@ class TestRunClassification:
 
     async def test_ambiguous_sent_to_llm(self):
         """Items with 1-2 keyword matches go to LLM classifier."""
-        settings = _mock_settings(openai_api_key="sk-test")
+        settings = _mock_settings(anthropic_api_key="sk-test")
         item = _make_item()  # 1-2 matches
 
         with (
@@ -98,7 +98,7 @@ class TestRunClassification:
 
     async def test_ambiguous_uses_keyword_when_no_api_key(self):
         """Without API key, ambiguous items fall back to KeywordClassifier."""
-        settings = _mock_settings(openai_api_key="")
+        settings = _mock_settings(anthropic_api_key="")
         item = _make_item()
 
         with (
@@ -115,7 +115,7 @@ class TestRunClassification:
 
     async def test_mixed_items_split_correctly(self):
         """Mix of high-confidence, ambiguous, and no-match items."""
-        settings = _mock_settings(openai_api_key="sk-test")
+        settings = _mock_settings(anthropic_api_key="sk-test")
         high = _make_high_confidence_item()
         ambiguous = _make_item(title="New AI agent tool", url="https://example.com/2")
         no_match = _make_no_match_item()
@@ -149,12 +149,12 @@ class TestWarnNoApiKeyOnce:
 
     @pytest.fixture(autouse=True)
     def _reset_cache(self):
-        _warn_no_openai_api_key.cache_clear()
+        _warn_no_llm_api_key.cache_clear()
         yield
-        _warn_no_openai_api_key.cache_clear()
+        _warn_no_llm_api_key.cache_clear()
 
     async def test_two_runs_without_api_key_warn_only_once(self):
-        settings = _mock_settings(openai_api_key="")
+        settings = _mock_settings(anthropic_api_key="")
         item = _make_item()
 
         with (
@@ -170,10 +170,10 @@ class TestWarnNoApiKeyOnce:
             await run_classification([item])
 
         warn_events = [call.args[0] for call in mock_logger.warning.call_args_list]
-        assert warn_events.count("classifier_no_openai_api_key_using_keyword_fallback") == 1
+        assert warn_events.count("classifier_no_llm_api_key_using_keyword_fallback") == 1
 
     async def test_with_api_key_never_warns(self):
-        settings = _mock_settings(openai_api_key="sk-test")
+        settings = _mock_settings(anthropic_api_key="sk-test")
         item = _make_item()
 
         with (
@@ -188,4 +188,4 @@ class TestWarnNoApiKeyOnce:
             await run_classification([item])
 
         warn_events = [call.args[0] for call in mock_logger.warning.call_args_list]
-        assert "classifier_no_openai_api_key_using_keyword_fallback" not in warn_events
+        assert "classifier_no_llm_api_key_using_keyword_fallback" not in warn_events

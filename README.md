@@ -25,7 +25,7 @@ vectoriales, y las sirve a traves de una API REST + frontend React.
 | Backend | Python 3.12, FastAPI, SQLAlchemy async, asyncpg |
 | Base de datos | PostgreSQL 16 + pgvector |
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, Shadcn UI |
-| LLM | Kimi/Moonshot (OpenAI-compatible) |
+| LLM | Anthropic (Claude Haiku 5.5) |
 | Embeddings | OpenAI text-embedding-3-small (512 dims) |
 | Infra | Docker Compose, Nginx, Coolify, Hetzner VPS (4GB) |
 | CI/CD | GitHub Actions → Coolify webhook auto-deploy |

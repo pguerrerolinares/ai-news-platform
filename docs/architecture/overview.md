@@ -16,7 +16,7 @@ graph TB
         GH[GitHub API]
         HF[HuggingFace API]
         WS[Web URLs]
-        LLM[Kimi/Moonshot LLM]
+        LLM[Anthropic Claude LLM]
         EMB[OpenAI Embeddings]
         RE[Resend Email API]
     end

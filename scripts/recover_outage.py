@@ -90,7 +90,7 @@ async def run(args: argparse.Namespace) -> None:
     est_cost = recovery.estimate_llm_cost_usd(total_to_llm)
     print(f"\nTotal items to send to LLM (ambiguous, 1-2 keyword matches): {total_to_llm}")
     print(
-        f"Estimated LLM cost (kimi-k2.6, ${recovery.INPUT_PRICE_PER_M}/"
+        f"Estimated LLM cost (claude-haiku-5-5, ${recovery.INPUT_PRICE_PER_M}/"
         f"${recovery.OUTPUT_PRICE_PER_M} per 1M in/out tokens): ${est_cost:.4f} "
         "(pre-flight estimate; spend is not metered during the run)"
     )

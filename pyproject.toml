@@ -22,7 +22,9 @@ dependencies = [
     "pydantic-settings~=2.7.0",
     # HTTP client
     "httpx~=0.28.0",
-    # LLM (OpenAI-compatible API for Kimi/Moonshot)
+    # LLM (classifier and RAG chat)
+    "anthropic~=2.25",
+    # Embeddings
     "openai~=1.59.0",
     # Logging & monitoring
     "structlog~=24.4.0",

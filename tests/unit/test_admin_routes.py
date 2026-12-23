@@ -348,7 +348,7 @@ class TestAdminHealth:
         run.items_stored = 10
 
         mock_session = self._session(last_run_at=now, runs=[run], freshness_rows=[])
-        resp = await self._get(api_client, mock_session, Settings(openai_api_key="sk-test"))
+        resp = await self._get(api_client, mock_session, Settings(anthropic_api_key="sk-test"))
 
         assert resp.status_code == 200
         assert resp.json() == []
@@ -357,7 +357,7 @@ class TestAdminHealth:
         self, api_client: AsyncClient
     ):
         mock_session = self._session(last_run_at=None, runs=[], freshness_rows=[])
-        resp = await self._get(api_client, mock_session, Settings(openai_api_key="sk-test"))
+        resp = await self._get(api_client, mock_session, Settings(anthropic_api_key="sk-test"))
 
         assert resp.status_code == 200
         alert = next(a for a in resp.json() if a["code"] == "scheduler_silent")
@@ -372,9 +372,8 @@ class TestAdminHealth:
         not just on (e) — M2 of the admin-salud review verdict.
         """
         sentinel_settings = Settings(
-            openai_api_key="",
-            openai_model="SENTINEL-MODEL-9f3",
-            openai_base_url="https://sentinel-9f3.invalid",
+            anthropic_api_key="",
+            anthropic_model="SENTINEL-MODEL-9f3",
             database_url="postgresql+asyncpg://u:SENTINEL-PW-9f3@h/d",
             jwt_secret="SENTINEL-JWT-9f3",
             enabled_sources="hackernews,rss",
@@ -414,7 +413,7 @@ class TestAdminHealth:
         resp = await self._get(
             api_client,
             mock_session,
-            Settings(openai_api_key="sk-test", enabled_sources="hackernews,rss"),
+            Settings(anthropic_api_key="sk-test", enabled_sources="hackernews,rss"),
         )
 
         assert resp.status_code == 200
@@ -425,7 +424,7 @@ class TestAdminHealth:
     async def test_no_cache_control_header(self, api_client: AsyncClient):
         now = datetime.now(tz=UTC)
         mock_session = self._session(last_run_at=now, runs=[], freshness_rows=[])
-        resp = await self._get(api_client, mock_session, Settings(openai_api_key="sk-test"))
+        resp = await self._get(api_client, mock_session, Settings(anthropic_api_key="sk-test"))
 
         assert "cache-control" not in resp.headers
 

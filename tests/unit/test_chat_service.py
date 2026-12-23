@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,15 +18,30 @@ MSG_ID_RE = re.compile(r"^msg_[0-9a-f]{12}$")
 
 def _mock_settings(**overrides: object) -> Settings:
     defaults: dict[str, object] = {
-        "openai_api_key": "sk-kimi-key",
-        "openai_base_url": "https://api.moonshot.cn/v1",
-        "openai_model": "kimi-latest",
+        "anthropic_api_key": "test-key",
+        "anthropic_model": "test-model",
         "embedding_api_key": "sk-embed-key",
         "embedding_base_url": "https://api.openai.com/v1",
         "embedding_model": "text-embedding-3-small",
     }
     defaults.update(overrides)
     return Settings(**defaults)
+
+
+def _llm_client(*tokens: str, stop_reason: str = "end_turn") -> MagicMock:
+    """Mock AsyncAnthropic client whose stream yields the given text tokens."""
+
+    async def text_stream() -> AsyncIterator[str]:
+        for token in tokens:
+            yield token
+
+    stream = MagicMock()
+    stream.text_stream = text_stream()
+    stream.get_final_message = AsyncMock(return_value=MagicMock(stop_reason=stop_reason))
+    client = MagicMock()
+    client.messages.stream.return_value.__aenter__ = AsyncMock(return_value=stream)
+    client.messages.stream.return_value.__aexit__ = AsyncMock(return_value=False)
+    return client
 
 
 def _make_news_item(
@@ -136,35 +152,7 @@ class TestChatStream:
         mock_retriever = AsyncMock()
         mock_retriever.retrieve.return_value = [_make_news_item()]
 
-        mock_llm_client = AsyncMock()
-
-        chunk1 = MagicMock()
-        chunk1.choices = [MagicMock()]
-        chunk1.choices[0].delta.content = "Hello"
-        chunk2 = MagicMock()
-        chunk2.choices = [MagicMock()]
-        chunk2.choices[0].delta.content = " world"
-        chunk3 = MagicMock()
-        chunk3.choices = [MagicMock()]
-        chunk3.choices[0].delta.content = None
-
-        # Create an async iterator for the stream
-        class MockStream:
-            def __init__(self) -> None:
-                self.chunks = [chunk1, chunk2, chunk3]
-                self.index = 0
-
-            def __aiter__(self) -> MockStream:
-                return self
-
-            async def __anext__(self) -> MagicMock:
-                if self.index >= len(self.chunks):
-                    raise StopAsyncIteration
-                c = self.chunks[self.index]
-                self.index += 1
-                return c
-
-        mock_llm_client.chat.completions.create.return_value = MockStream()
+        mock_llm_client = _llm_client("Hello", " world")
 
         mock_session = AsyncMock()
 
@@ -218,22 +206,30 @@ class TestChatStream:
     async def test_sends_model_options_from_settings(self) -> None:
         mock_retriever = AsyncMock()
         mock_retriever.retrieve.return_value = []
-        mock_llm_client = AsyncMock()
-        mock_llm_client.chat.completions.create.side_effect = Exception("stop after call")
-        settings = _mock_settings(
-            openai_model="kimi-k2.6",
-            openai_temperature=0.6,
-            openai_extra_body={"thinking": {"type": "disabled"}},
-        )
+        mock_llm_client = MagicMock()
+        mock_llm_client.messages.stream.side_effect = Exception("stop after call")
 
-        with patch("src.rag.chat.get_settings", return_value=settings):
+        with patch("src.rag.chat.get_settings", return_value=_mock_settings()):
             service = ChatService(retriever=mock_retriever, llm_client=mock_llm_client)
             _ = [e async for e in service.chat_stream(AsyncMock(), "What happened?")]
 
-        kwargs = mock_llm_client.chat.completions.create.call_args.kwargs
-        assert kwargs["model"] == "kimi-k2.6"
-        assert kwargs["temperature"] == 0.6
-        assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
+        kwargs = mock_llm_client.messages.stream.call_args.kwargs
+        assert kwargs["model"] == "test-model"
+        assert kwargs["system"] == SYSTEM_PROMPT
+        assert kwargs["output_config"] == {"effort": "low"}
+
+    async def test_refusal_yields_error_event(self) -> None:
+        """A refusal is an HTTP 200: without the check it would look like an empty answer."""
+        mock_retriever = AsyncMock()
+        mock_retriever.retrieve.return_value = []
+        with patch("src.rag.chat.get_settings", return_value=_mock_settings()):
+            service = ChatService(
+                retriever=mock_retriever, llm_client=_llm_client(stop_reason="refusal")
+            )
+            events = [e async for e in service.chat_stream(AsyncMock(), "What happened?")]
+        errors = [data for kind, data in map(_parse_sse, events) if kind == "error"]
+        assert errors and errors[0] is not None
+        assert errors[0]["error"]["code"] == "CHAT_ERROR"
 
     async def test_empty_question_yields_error(self) -> None:
         mock_session = AsyncMock()
@@ -261,31 +257,7 @@ class TestChatStream:
         mock_retriever = AsyncMock()
         mock_retriever.retrieve.return_value = []
 
-        mock_llm_client = AsyncMock()
-
-        chunk = MagicMock()
-        chunk.choices = [MagicMock()]
-        chunk.choices[0].delta.content = "No information"
-        chunk_end = MagicMock()
-        chunk_end.choices = [MagicMock()]
-        chunk_end.choices[0].delta.content = None
-
-        class MockStream:
-            def __init__(self) -> None:
-                self.chunks = [chunk, chunk_end]
-                self.index = 0
-
-            def __aiter__(self) -> MockStream:
-                return self
-
-            async def __anext__(self) -> MagicMock:
-                if self.index >= len(self.chunks):
-                    raise StopAsyncIteration
-                c = self.chunks[self.index]
-                self.index += 1
-                return c
-
-        mock_llm_client.chat.completions.create.return_value = MockStream()
+        mock_llm_client = _llm_client("No information")
         mock_session = AsyncMock()
 
         with patch("src.rag.chat.get_settings", return_value=_mock_settings()):
@@ -314,8 +286,8 @@ class TestChatStream:
         mock_retriever = AsyncMock()
         mock_retriever.retrieve.return_value = [_make_news_item()]
 
-        mock_llm_client = AsyncMock()
-        mock_llm_client.chat.completions.create.side_effect = Exception("LLM error")
+        mock_llm_client = MagicMock()
+        mock_llm_client.messages.stream.side_effect = Exception("LLM error")
 
         mock_session = AsyncMock()
 
@@ -362,7 +334,7 @@ class TestChatStream:
         mock_retriever = AsyncMock()
         mock_retriever.retrieve.side_effect = EmbeddingUnavailableError("boom")
 
-        mock_llm_client = AsyncMock()
+        mock_llm_client = MagicMock()
         mock_session = AsyncMock()
 
         with patch("src.rag.chat.get_settings", return_value=_mock_settings()):
@@ -383,15 +355,15 @@ class TestChatStream:
         assert done_data is not None
         assert done_data["id"] == err_data["id"]
 
-        mock_llm_client.chat.completions.create.assert_not_called()
+        mock_llm_client.messages.stream.assert_not_called()
 
     async def test_timeout_yields_error_event(self) -> None:
         """Timeout during LLM streaming yields a proper error event."""
         mock_retriever = AsyncMock()
         mock_retriever.retrieve.return_value = [_make_news_item()]
 
-        mock_llm_client = AsyncMock()
-        mock_llm_client.chat.completions.create.side_effect = TimeoutError
+        mock_llm_client = MagicMock()
+        mock_llm_client.messages.stream.side_effect = TimeoutError
 
         mock_session = AsyncMock()
 
@@ -413,28 +385,7 @@ class TestChatStream:
         mock_retriever = AsyncMock()
         mock_retriever.retrieve.return_value = [_make_news_item()]
 
-        mock_llm_client = AsyncMock()
-
-        chunk = MagicMock()
-        chunk.choices = [MagicMock()]
-        chunk.choices[0].delta.content = "Answer"
-
-        class MockStream:
-            def __init__(self) -> None:
-                self.chunks = [chunk]
-                self.index = 0
-
-            def __aiter__(self) -> MockStream:
-                return self
-
-            async def __anext__(self) -> MagicMock:
-                if self.index >= len(self.chunks):
-                    raise StopAsyncIteration
-                c = self.chunks[self.index]
-                self.index += 1
-                return c
-
-        mock_llm_client.chat.completions.create.return_value = MockStream()
+        mock_llm_client = _llm_client("Answer")
         mock_session = AsyncMock()
 
         with patch("src.rag.chat.get_settings", return_value=_mock_settings()):

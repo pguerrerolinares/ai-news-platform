@@ -149,13 +149,14 @@ class _TopicMismatchClient:
     """
 
     def __init__(self) -> None:
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+        self.messages = SimpleNamespace(create=self._create)
 
     async def _create(self, **_kwargs: object) -> SimpleNamespace:
         content = json.dumps([{"idx": 0, "is_news": True, "topic": "crypto", "relevance": 0.9}])
         return SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
-            usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),
+            stop_reason="end_turn",
+            content=[SimpleNamespace(type="text", text=content)],
+            usage=SimpleNamespace(input_tokens=10, output_tokens=5),
         )
 
 

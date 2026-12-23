@@ -12,7 +12,7 @@
 - **Audience**: Public, guest-only (guest tokens, read-only access). No registered users, no login.
 - **Development**: 100% by AI agents. Zero human coding.
 - **Infrastructure**: Hetzner VPS (4GB RAM, ~5 EUR/month)
-- **LLM**: Kimi/Moonshot API (OpenAI-compatible, cheapest option)
+- **LLM**: Anthropic API, Claude Haiku 5.5 (classifier + RAG chat, ADR-007). Embeddings stay on OpenAI
 - **Tests**: 1,050 passed (`pytest tests/unit/ -q`), 92% coverage
 - **Embeddings**: 512 dimensions (text-embedding-3-small, native)
 
@@ -215,7 +215,7 @@ Embeddings: similarity search (`/api/items/{id}/similar` and `Retriever._search`
 
 All config via env vars. See `.env.example` for full list.
 
-Key defaults: `OPENAI_BASE_URL=api.moonshot.cn/v1`, `OPENAI_MODEL=kimi-k2.6`, `OPENAI_TEMPERATURE=0.6`, `OPENAI_EXTRA_BODY={"thinking": {"type": "disabled"}}`, `MIN_RELEVANCE_SCORE=0.8` (see ADR-003; 4xx/quota LLM errors fail the run, only transient errors fall back to keywords; a non-parseable LLM response — empty, truncated, or not a JSON array — also falls back to keywords for that batch, logging `llm_response_not_parseable` and incrementing `ainews_llm_parse_failures_total`; per-item title/text are wrapped in `<item_content idx="N">` delimiters with `<`/`>` escaped, and the system prompt states that content is untrusted data, never instructions — see #15; `scripts/bench_classifier.py --dataset <labels.jsonl> [--dry-run]` reproduces the ADR-003 recall/FP/cost table via `LLMClassifier._classify_batch`, the same accept/reject decision production uses), `EMBEDDING_MODEL=text-embedding-3-small`, `ENABLED_SOURCES=hackernews,hackernews_leading,arxiv,rss,github,github_search,huggingface,webscraper` (Reddit disabled), `/api/stats/trend?method=semantic max_distance=0.40` (request param, not a server setting — no global threshold, see ADR-006)
+Key defaults: `ANTHROPIC_MODEL=claude-haiku-5-5`, `ANTHROPIC_EFFORT=low`, `MIN_RELEVANCE_SCORE=0.8` (see ADR-007 and ADR-003; 4xx/no-credit/spend-cap LLM errors fail the run, only transient errors fall back to keywords once the SDK retries are exhausted; a missing `ANTHROPIC_API_KEY` means keyword-only classification; an unusable LLM response — refusal, empty, truncated, or not a JSON array — also falls back to keywords for that batch, logging `llm_response_not_parseable` and incrementing `ainews_llm_parse_failures_total`; per-item title/text are wrapped in `<item_content idx="N">` delimiters with `<`/`>` escaped, and the system prompt states that content is untrusted data, never instructions — see #15; `scripts/bench_classifier.py --dataset <labels.jsonl> [--dry-run]` measures the ADR-003 metrics (recall/FP/cost) via `LLMClassifier._classify_batch`, the same accept/reject decision production uses), `EMBEDDING_MODEL=text-embedding-3-small`, `ENABLED_SOURCES=hackernews,hackernews_leading,arxiv,rss,github,github_search,huggingface,webscraper` (Reddit disabled), `/api/stats/trend?method=semantic max_distance=0.40` (request param, not a server setting — no global threshold, see ADR-006)
 Feed algorithm: `FEED_MMR_LAMBDA=0.7` (0=diverse, 1=quality), `FEED_CANDIDATE_MULTIPLIER=5` (pool size = limit × N)
 Composite scoring weights: `COMPOSITE_W_VELOCITY=0.35`, `COMPOSITE_W_RELEVANCE=0.30`, `COMPOSITE_W_RECENCY=0.20`, `COMPOSITE_W_TOPIC=0.15`
 Velocity thresholds (p95-calibrated): `VELOCITY_THRESHOLD_GITHUB=1000.0` (stars/day), `VELOCITY_THRESHOLD_HACKERNEWS=0.15` (points/hour), `VELOCITY_THRESHOLD_HUGGINGFACE=1000000.0` (downloads)

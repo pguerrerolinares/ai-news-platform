@@ -158,7 +158,7 @@ class TestEstimateLlmCost:
         cost_200 = recovery.estimate_llm_cost_usd(200)
         assert cost_200 == pytest.approx(cost_100 * 2)
         # 100 items * (170 input + 45 output tokens) at k2.6 pricing
-        expected = (100 * 170 * 0.95 + 100 * 45 * 4.00) / 1_000_000
+        expected = (100 * 170 * 0.10 + 100 * 45 * 0.50) / 1_000_000
         assert cost_100 == pytest.approx(expected)
 
 

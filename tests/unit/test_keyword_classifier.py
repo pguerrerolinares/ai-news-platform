@@ -24,7 +24,7 @@ def _make_settings(**overrides) -> Settings:
     defaults = {
         "topics": "models,tools,papers,products,open_source,agents,regulation",
         "min_relevance_score": 0.8,
-        "openai_api_key": "",
+        "anthropic_api_key": "",
     }
     defaults.update(overrides)
     return Settings(**defaults)
