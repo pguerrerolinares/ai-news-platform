@@ -23,13 +23,7 @@ def title_similarity(a: str, b: str) -> float:
 
 
 def strip_html(text: str) -> str:
-    """Remove HTML tags, decode entities, and collapse whitespace.
-
-    Semantics preserved from the three callers:
-    - rss._strip_html: tag removal + entity decode + whitespace collapse
-    - arxiv._clean_description: tag removal + whitespace collapse (no entities needed there)
-    - webscraper._html_to_text fallback: tag removal + strip
-    """
+    """Remove HTML tags, decode entities, and collapse whitespace."""
     text = re.sub(r"<[^>]+>", "", text)
     text = html.unescape(text)
     text = re.sub(r"\s+", " ", text)

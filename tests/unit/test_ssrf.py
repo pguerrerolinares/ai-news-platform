@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.core.ssrf import assert_safe_url, is_safe_url
+from src.core.ssrf import assert_safe_url
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -71,6 +71,10 @@ class TestAssertSafeUrl:
         with pytest.raises(ValueError, match="no hostname"):
             await assert_safe_url("https://")
 
+    async def test_empty_url_raises(self):
+        with pytest.raises(ValueError, match="non-HTTP scheme"):
+            await assert_safe_url("")
+
     async def test_dns_failure_raises(self):
         with (
             _mock_loop_getaddrinfo(side_effect=socket.gaierror("DNS lookup failed")),
@@ -101,30 +105,3 @@ class TestAssertSafeUrl:
             pytest.raises(ValueError, match="private/reserved"),
         ):
             await assert_safe_url("https://metadata.example.com/latest")
-
-
-# ---------------------------------------------------------------------------
-# is_safe_url — boolean wrapper
-# ---------------------------------------------------------------------------
-class TestIsSafeUrl:
-    async def test_public_ip_returns_true(self):
-        with _mock_loop_getaddrinfo(return_value=_make_public_addrinfo()):
-            assert await is_safe_url("https://example.com/article") is True
-
-    async def test_private_ip_returns_false(self):
-        with _mock_loop_getaddrinfo(return_value=_make_private_addrinfo("192.168.1.1")):
-            assert await is_safe_url("https://internal.corp/secret") is False
-
-    async def test_non_http_scheme_returns_false(self):
-        assert await is_safe_url("ftp://example.com/file") is False
-
-    async def test_no_hostname_returns_false(self):
-        assert await is_safe_url("https://") is False
-
-    async def test_dns_failure_returns_false(self):
-        with _mock_loop_getaddrinfo(side_effect=socket.gaierror("DNS lookup failed")):
-            result = await is_safe_url("https://nonexistent.invalid/page")
-            assert result is False
-
-    async def test_empty_url_returns_false(self):
-        assert await is_safe_url("") is False

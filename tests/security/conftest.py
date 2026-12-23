@@ -22,7 +22,6 @@ os.environ.setdefault(
     "DATABASE_URL_SYNC",
     "postgresql://ainews:ainews@localhost:5432/ainews_test",
 )
-os.environ["TESTING"] = "1"
 os.environ["DEBUG"] = "true"
 
 from src.core.config import get_settings
@@ -68,23 +67,10 @@ async def security_client() -> AsyncGenerator[AsyncClient, None]:
 @pytest.fixture(autouse=True)
 def _reset_rate_limiters() -> None:
     """Reset all slowapi rate limiter storage so tests don't leak state."""
-    from src.api.app import limiter as app_limiter
-    from src.api.routes.auth import limiter as auth_limiter
-    from src.api.routes.briefings import limiter as briefings_limiter
-    from src.api.routes.chat import limiter as chat_limiter
-    from src.api.routes.items import limiter as items_limiter
-    from src.api.routes.search import limiter as search_limiter
-    from src.api.routes.topics import limiter as topics_limiter
+    from src.api import app
+    from src.api.routes import auth, briefings, chat, items, search, topics
 
-    all_limiters = (
-        app_limiter,
-        auth_limiter,
-        briefings_limiter,
-        chat_limiter,
-        items_limiter,
-        search_limiter,
-        topics_limiter,
-    )
+    all_limiters = [m.limiter for m in (app, auth, briefings, chat, items, search, topics)]
     for lim in all_limiters:
         lim.reset()
     yield  # type: ignore[misc]

@@ -15,12 +15,7 @@ from src.api.app import app
 # ---------------------------------------------------------------------------
 @pytest.fixture()
 async def api_client() -> AsyncClient:
-    """Create an httpx AsyncClient wired to the FastAPI app.
-
-    We use a local fixture (rather than the conftest ``client``) so this
-    test module is fully self-contained and does not depend on the DB
-    fixtures or the lifespan events that call init_db().
-    """
+    """Create an httpx AsyncClient wired to the FastAPI app."""
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
         yield ac  # type: ignore[misc]
@@ -29,113 +24,32 @@ async def api_client() -> AsyncClient:
 # ---------------------------------------------------------------------------
 # /health endpoint
 # ---------------------------------------------------------------------------
+def _patch_engine(connect_error: Exception | None = None):
+    """Replace the DB engine so /health needs no real database."""
+    engine = MagicMock()
+    engine.connect.return_value = AsyncMock()
+    engine.connect.return_value.__aenter__.side_effect = connect_error
+    engine.connect.return_value.__aexit__.return_value = False
+    return patch("src.api.app.get_engine", return_value=engine)
+
+
 class TestHealthEndpoint:
     """Verify /health returns expected responses."""
 
-    async def test_health_returns_200(self, api_client: AsyncClient):
-        """Health endpoint returns 200 when DB is connected."""
-        # Patch the engine to avoid needing a real database
-        mock_conn = AsyncMock()
-        mock_conn.execute = AsyncMock()
-
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(return_value=mock_conn)
-        mock_connect.__aexit__ = AsyncMock(return_value=False)
-
-        mock_engine = MagicMock()
-        mock_engine.connect.return_value = mock_connect
-
-        with patch("src.api.app.get_engine", return_value=mock_engine):
+    async def test_healthy_when_db_ok(self, api_client: AsyncClient):
+        with _patch_engine():
             resp = await api_client.get("/health")
 
         assert resp.status_code == 200
+        assert resp.json() == {"status": "healthy", "database": "connected"}
 
-    async def test_health_returns_status_key(self, api_client: AsyncClient):
-        """Response JSON must contain a 'status' key."""
-        mock_conn = AsyncMock()
-        mock_conn.execute = AsyncMock()
-
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(return_value=mock_conn)
-        mock_connect.__aexit__ = AsyncMock(return_value=False)
-
-        mock_engine = MagicMock()
-        mock_engine.connect.return_value = mock_connect
-
-        with patch("src.api.app.get_engine", return_value=mock_engine):
-            resp = await api_client.get("/health")
-
-        data = resp.json()
-        assert "status" in data
-
-    async def test_health_healthy_when_db_ok(self, api_client: AsyncClient):
-        """When the DB is reachable, status should be 'healthy'."""
-        mock_conn = AsyncMock()
-        mock_conn.execute = AsyncMock()
-
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(return_value=mock_conn)
-        mock_connect.__aexit__ = AsyncMock(return_value=False)
-
-        mock_engine = MagicMock()
-        mock_engine.connect.return_value = mock_connect
-
-        with patch("src.api.app.get_engine", return_value=mock_engine):
-            resp = await api_client.get("/health")
-
-        data = resp.json()
-        assert data["status"] == "healthy"
-        assert data["database"] == "connected"
-
-    async def test_health_unhealthy_when_db_fails(self, api_client: AsyncClient):
-        """When the DB is unreachable, status should be 'unhealthy'."""
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(side_effect=ConnectionError("refused"))
-        mock_connect.__aexit__ = AsyncMock(return_value=False)
-
-        mock_engine = MagicMock()
-        mock_engine.connect.return_value = mock_connect
-
-        with patch("src.api.app.get_engine", return_value=mock_engine):
-            resp = await api_client.get("/health")
-
-        assert resp.status_code == 503
-        data = resp.json()
-        assert data["status"] == "unhealthy"
-
-    async def test_health_does_not_leak_exception_detail(self, api_client: AsyncClient):
+    async def test_unhealthy_when_db_fails_without_leaking_detail(self, api_client: AsyncClient):
         """The 503 body must not echo the raw exception string (info leak)."""
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(
-            side_effect=ConnectionError("could not connect to secret-host:5432")
-        )
-        mock_connect.__aexit__ = AsyncMock(return_value=False)
-
-        mock_engine = MagicMock()
-        mock_engine.connect.return_value = mock_connect
-
-        with patch("src.api.app.get_engine", return_value=mock_engine):
+        with _patch_engine(ConnectionError("could not connect to secret-host:5432")):
             resp = await api_client.get("/health")
 
         assert resp.status_code == 503
-        assert "secret-host" not in resp.text
-        assert "could not connect" not in resp.text
-
-    async def test_health_returns_503_when_db_fails(self, api_client: AsyncClient):
-        """When the DB is unreachable, HTTP status should be 503."""
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(side_effect=ConnectionError("refused"))
-        mock_connect.__aexit__ = AsyncMock(return_value=False)
-
-        mock_engine = MagicMock()
-        mock_engine.connect.return_value = mock_connect
-
-        with patch("src.api.app.get_engine", return_value=mock_engine):
-            resp = await api_client.get("/health")
-
-        assert resp.status_code == 503
-        data = resp.json()
-        assert data["status"] == "unhealthy"
+        assert resp.json() == {"status": "unhealthy", "database": "unavailable"}
 
 
 # ---------------------------------------------------------------------------

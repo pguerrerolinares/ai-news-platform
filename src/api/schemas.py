@@ -9,11 +9,6 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-class HealthResponse(BaseModel):
-    status: str
-    database: str
-
-
 class NewsItemResponse(BaseModel):
     id: uuid.UUID
     title: str

@@ -61,8 +61,8 @@ class TestExtractedItemUrlHash:
         item = ExtractedItem(title="No URL", source="reddit")
         assert item.url_hash is None
 
-    def test_url_hash_is_none_when_url_is_none_explicitly(self):
-        item = ExtractedItem(title="No URL", source="reddit", url=None)
+    def test_url_hash_is_none_when_url_is_empty(self):
+        item = ExtractedItem(title="No URL", source="reddit", url="")
         assert item.url_hash is None
 
     def test_url_hash_is_string_when_url_present(self):
@@ -128,26 +128,3 @@ class TestBaseExtractorAbstract:
 
         extractor = Complete()
         assert extractor.source_name == "test"
-
-
-# ---------------------------------------------------------------------------
-# Edge cases for ExtractedItem hashing and sorting
-# ---------------------------------------------------------------------------
-class TestEdgeCases:
-    """Edge cases for ExtractedItem hashing and sorting."""
-
-    def test_content_hash_empty_title(self):
-        """Empty title still produces a deterministic hash."""
-        item = ExtractedItem(title="", source="test", url="https://x.com")
-        assert isinstance(item.content_hash, str)
-        assert len(item.content_hash) == 16
-
-    def test_url_hash_empty_url(self):
-        """Empty URL returns None (no URL to hash)."""
-        item = ExtractedItem(title="Foo", source="test", url="")
-        assert item.url_hash is None
-
-    def test_url_hash_none_url(self):
-        """None URL returns None."""
-        item = ExtractedItem(title="Foo", source="test", url=None)
-        assert item.url_hash is None

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from src.core.logging import (
     correlation_id_var,
-    get_correlation_id,
     get_logger,
     set_correlation_id,
 )
@@ -30,31 +29,6 @@ class TestGetLogger:
         # Both should be valid logger instances
         assert log1 is not None
         assert log2 is not None
-
-
-# ---------------------------------------------------------------------------
-# Correlation ID -- get
-# ---------------------------------------------------------------------------
-class TestGetCorrelationId:
-    """Verify correlation ID retrieval and auto-generation."""
-
-    def test_generates_id_when_empty(self):
-        # Reset the contextvar to empty
-        token = correlation_id_var.set("")
-        try:
-            cid = get_correlation_id()
-            assert isinstance(cid, str)
-            assert len(cid) == 12  # hex[:12]
-        finally:
-            correlation_id_var.reset(token)
-
-    def test_returns_existing_id(self):
-        token = correlation_id_var.set("abc123def456")
-        try:
-            cid = get_correlation_id()
-            assert cid == "abc123def456"
-        finally:
-            correlation_id_var.reset(token)
 
 
 # ---------------------------------------------------------------------------

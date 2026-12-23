@@ -112,6 +112,10 @@ class TestCSVListProperties:
         s = Settings(trusted_news_domains="openai.com,arxiv.org")
         assert s.trusted_news_domains_list == ["openai.com", "arxiv.org"]
 
+    def test_hn_authoritative_domains_list_is_lowercased(self):
+        s = Settings(hn_authoritative_domains="OpenAI.com, arXiv.org")
+        assert s.hn_authoritative_domains_list == ["openai.com", "arxiv.org"]
+
     def test_csv_property_only_commas(self):
         """A string of only commas should produce an empty list, not ['', '']."""
         s = Settings(enabled_sources=",,")

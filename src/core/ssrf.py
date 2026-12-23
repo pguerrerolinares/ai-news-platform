@@ -170,19 +170,3 @@ async def safe_get(
             )
 
     raise ValueError(f"Too many redirects (>{max_redirects}) for {url!r}")
-
-
-async def is_safe_url(url: str) -> bool:
-    """Check whether a URL is safe to fetch. Returns bool (no exception).
-
-    Thin wrapper around assert_safe_url for call sites that prefer a
-    boolean check instead of exception handling.
-
-    Check-only: does NOT protect a later fetch against DNS rebinding -- use
-    :func:`safe_get`.
-    """
-    try:
-        await assert_safe_url(url)
-        return True
-    except ValueError:
-        return False
