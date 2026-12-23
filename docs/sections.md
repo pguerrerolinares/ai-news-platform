@@ -5,6 +5,9 @@ Medido: b2fd54e 2026-12-23
 Mapa para campañas de simplificación y optimización con varias fábricas a la vez. Siete secciones:
 cinco en la ola 1 y dos en la ola 2. Lo verifica `sections-check` (plugin `exo`, skill `sections`).
 
+Campaña cerrada el 2026-12-23: las siete secciones están mergeadas (PRs #27, #29, #35, #36, #39, #45 y
+#47). Las cifras, las pistas y «Ramas en curso» son de antes de empezar; para otra campaña, mide de nuevo.
+
 Criterio de mejora (extracto con recortes; fuente: nota `core` de ingeniería y decisión de la KB del
 dueño, privada):
 
@@ -270,7 +273,6 @@ tests/security/test_ssrf_bypass.py
 tests/unit/__init__.py
 tests/unit/test_api.py
 tests/unit/test_config.py
-tests/unit/test_config_embedding.py
 tests/unit/test_extractors_base.py
 tests/unit/test_logging.py
 tests/unit/test_models.py
@@ -279,7 +281,6 @@ tests/unit/test_safe_get.py
 tests/unit/test_schemas.py
 tests/unit/test_ssrf.py
 tests/unit/test_webscraper_config.py
-tests/unit/test_webscraper_source.py
 ```
 
 ### N2 — CI, contenedores, dependencias y docs vivas
@@ -321,7 +322,6 @@ frontend/nginx.conf
 frontend/package.json
 frontend/tsconfig*.json
 frontend/vite.config.ts
-frontend/vitest.config.ts
 mkdocs.yml
 nginx.conf
 pyproject.toml
