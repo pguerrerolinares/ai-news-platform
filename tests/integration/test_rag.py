@@ -115,16 +115,16 @@ class TestChatStream:
         mock_embed = AsyncMock(spec=EmbeddingService)
         mock_embed.embed_text.return_value = [0.5] * 512
 
-        # Mock LLM stream: one chunk with content, then stop
-        mock_chunk = MagicMock()
-        mock_chunk.choices = [MagicMock()]
-        mock_chunk.choices[0].delta.content = "Respuesta"
+        # Mock LLM stream: one text token, then a normal stop
+        async def _fake_text_stream():
+            yield "Respuesta"
 
-        async def _fake_stream():
-            yield mock_chunk
-
+        mock_stream = MagicMock()
+        mock_stream.text_stream = _fake_text_stream()
+        mock_stream.get_final_message = AsyncMock(return_value=MagicMock(stop_reason="end_turn"))
         mock_llm = MagicMock()
-        mock_llm.chat.completions.create = AsyncMock(return_value=_fake_stream())
+        mock_llm.messages.stream.return_value.__aenter__ = AsyncMock(return_value=mock_stream)
+        mock_llm.messages.stream.return_value.__aexit__ = AsyncMock(return_value=False)
 
         retriever = Retriever(embedding_service=mock_embed)
         service = ChatService(retriever=retriever, llm_client=mock_llm)

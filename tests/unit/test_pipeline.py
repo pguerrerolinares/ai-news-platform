@@ -452,10 +452,10 @@ class TestRunPipeline:
         _extracted_items,
         _classified_items,
     ):
-        """Pipeline should use KeywordClassifier when openai_api_key is empty."""
+        """Pipeline should use KeywordClassifier when anthropic_api_key is empty."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
         )
         session = _mock_session()
@@ -494,10 +494,10 @@ class TestRunPipeline:
         _extracted_items,
         _classified_items,
     ):
-        """Pipeline should use LLMClassifier when openai_api_key is set."""
+        """Pipeline should use LLMClassifier when anthropic_api_key is set."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="sk-test-key",
+            anthropic_api_key="sk-test-key",
             enable_news_validation=False,
         )
         session = _mock_session()
@@ -539,7 +539,7 @@ class TestRunPipeline:
         """Classification stage (including event dedup) is called via run_classification."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="sk-test-key",
+            anthropic_api_key="sk-test-key",
             enable_news_validation=False,
         )
         session = _mock_session()
@@ -582,7 +582,7 @@ class TestRunPipeline:
         """Classification stage handles LLM/keyword selection internally."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
         )
         session = _mock_session()
@@ -625,7 +625,7 @@ class TestRunPipeline:
         """Pipeline should call CredibilityValidator.validate."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=True,
         )
         session = _mock_session()
@@ -663,7 +663,7 @@ class TestRunPipeline:
         """Pipeline should return False when no items are extracted."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
         )
         session = _mock_session()
 
@@ -684,7 +684,7 @@ class TestRunPipeline:
         """Pipeline should compute trending_count from validated items."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
         )
         session = _mock_session()
@@ -832,7 +832,7 @@ class TestRunPipelineExceptionPath:
         """When a mid-pipeline exception occurs, it should be logged and re-raised."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
         )
         session = _mock_session()
         items = [_make_extracted_item()]
@@ -859,7 +859,7 @@ class TestRunPipelineExceptionPath:
         """Pipeline exception should increment error metric."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
         )
         session = _mock_session()
@@ -932,7 +932,7 @@ class TestRunPipelineExceptionPath:
 
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
         )
         session = _AbortedTransactionSession()
@@ -974,7 +974,7 @@ class TestRunPipelineExceptionPath:
         never swallowed into a fake success."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
         )
         session = _mock_session()
@@ -1013,7 +1013,7 @@ class TestRunPipelineExceptionPath:
         successful run, not even when its own bookkeeping fails."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
         )
         session = _mock_session()
@@ -1049,7 +1049,7 @@ class TestPipelineEdgeCases:
         """When classifier returns [], pipeline continues with 0 items and returns True."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
             embedding_api_key="",
         )
@@ -1099,7 +1099,7 @@ class TestPipelineEdgeCases:
         """When validator returns [], pipeline still succeeds with 0 stored items."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=True,
             embedding_api_key="",
         )
@@ -1150,7 +1150,7 @@ class TestPipelineEdgeCases:
 
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
         )
         session = _mock_session()
@@ -1195,7 +1195,7 @@ class TestPipelineEdgeCases:
         """Embedding step is skipped entirely when embedding_api_key is empty."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
             embedding_api_key="",  # <-- no key
         )
@@ -1242,7 +1242,7 @@ class TestPipelineEdgeCases:
         the already-stored items or fail the run outright."""
         settings = _mock_settings(
             enabled_sources="hackernews",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
             embedding_api_key="sk-embed-test",
         )
@@ -1337,7 +1337,7 @@ class TestRunPipelineWithSources:
     async def test_pipeline_passes_sources_to_get_extractors(self):
         settings = _mock_settings(
             enabled_sources="hackernews,reddit",
-            openai_api_key="",
+            anthropic_api_key="",
             enable_news_validation=False,
             embedding_api_key="",
         )

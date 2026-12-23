@@ -6,9 +6,9 @@ from src.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-# Moonshot kimi-latest-8k pricing (USD per 1M tokens)
-_INPUT_PRICE_PER_M = 0.20
-_OUTPUT_PRICE_PER_M = 2.00
+# claude-haiku-5-5 pricing for prompts up to 100K tokens (USD per 1M tokens, ADR-007)
+_INPUT_PRICE_PER_M = 0.10
+_OUTPUT_PRICE_PER_M = 0.50
 _WARNING_THRESHOLD = 0.80  # warn at 80% of budget
 
 

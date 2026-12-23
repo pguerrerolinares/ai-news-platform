@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -29,17 +29,11 @@ class Settings(BaseSettings):
     jwt_secret: str = Field(default="change-me-in-production", description="JWT signing secret")
     jwt_algorithm: str = "HS256"
     jwt_access_expire_minutes: int = 30
-    # --- LLM (Kimi/Moonshot, OpenAI-compatible) ---
-    openai_api_key: str = ""
-    openai_base_url: str = "https://api.moonshot.cn/v1"
-    openai_model: str = "kimi-k2.6"
-    # Moonshot fixes temperature per mode: kimi-k2.6 thinking disabled -> 0.6, enabled -> 1.0
-    openai_temperature: float = 0.6
-    # Provider-specific request fields (JSON in env). kimi-k2.6 thinks by default, which
-    # costs ~4.5k reasoning tokens and ~100s per classification batch.
-    openai_extra_body: dict[str, Any] = Field(
-        default_factory=lambda: {"thinking": {"type": "disabled"}}
-    )
+    # --- LLM (Anthropic: classifier and RAG chat) ---
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-haiku-5-5"
+    # Thinking depth: "low" is enough for classification and keeps output tokens down.
+    anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
 
     # --- Embeddings (OpenAI text-embedding-3-small) ---
     embedding_api_key: str = ""
@@ -103,7 +97,7 @@ class Settings(BaseSettings):
 
     # --- Topics ---
     topics: str = "models,tools,papers,products,open_source,agents,regulation"
-    # Calibrated for kimi-k2.6 (2026-09 benchmark): 0.8 keeps acceptance near kimi-latest's ~31%
+    # Calibrated for kimi-k2.6 (ADR-003); not re-measured for claude-haiku-5-5 (ADR-007)
     min_relevance_score: float = 0.8
 
     # --- Composite Scoring Weights (must sum to 1.0 for each mode) ---

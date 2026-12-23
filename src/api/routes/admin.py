@@ -307,5 +307,5 @@ async def admin_health(
         last_run_at=last_run_at,
         runs=runs,
         dead_sources=dead_sources,
-        has_llm_key=bool(settings.openai_api_key),
+        has_llm_key=bool(settings.anthropic_api_key),
     )

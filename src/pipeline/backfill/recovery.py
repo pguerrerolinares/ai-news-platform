@@ -56,11 +56,9 @@ WINDOW_END = datetime(2026, 9, 12, 22, 55, tzinfo=UTC)
 # run_classification() exactly (0 matches -> reject, 1-2 -> LLM, >=3 -> auto-accept).
 HIGH_CONFIDENCE_THRESHOLD = 3
 
-# kimi-k2.6 pricing per docs/adr/003-llm-kimi-k26-fail-loud.md (USD / 1M tokens).
-# NOTE: src/pipeline/backfill/cost_tracker.py still has the old kimi-latest-8k
-# pricing ($0.20/$2.00) hardcoded -- do not reuse it for cost estimates here.
-INPUT_PRICE_PER_M = 0.95
-OUTPUT_PRICE_PER_M = 4.00
+# claude-haiku-5-5 pricing for prompts up to 100K tokens (ADR-007, USD / 1M tokens).
+INPUT_PRICE_PER_M = 0.10
+OUTPUT_PRICE_PER_M = 0.50
 
 # Same per-item token estimate documented in scripts/backfill.py: ~900-token fixed
 # prompt overhead amortized over a batch of 10 + ~80 tokens/item in, ~45 tokens/item out.
@@ -244,7 +242,7 @@ def keyword_buckets(items: list[ExtractedItem]) -> tuple[int, int, int]:
 
 
 def estimate_llm_cost_usd(to_llm_count: int) -> float:
-    """Estimate kimi-k2.6 cost for classifying `to_llm_count` ambiguous items."""
+    """Estimate claude-haiku-5-5 cost for classifying `to_llm_count` ambiguous items."""
     input_tokens = to_llm_count * EST_INPUT_TOKENS_PER_ITEM
     output_tokens = to_llm_count * EST_OUTPUT_TOKENS_PER_ITEM
     return (

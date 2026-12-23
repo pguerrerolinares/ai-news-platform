@@ -91,16 +91,15 @@ class TestPromptStillParseableAfterDelimiters:
         from types import SimpleNamespace
         from unittest.mock import AsyncMock, MagicMock, patch
 
-        import openai
+        import anthropic
 
         from src.core.config import Settings
 
         settings = Settings(
             topics="models,tools,papers,products,open_source,agents,regulation",
             min_relevance_score=0.8,
-            openai_api_key="test-key",
-            openai_base_url="https://api.test.com/v1",
-            openai_model="test-model",
+            anthropic_api_key="test-key",
+            anthropic_model="test-model",
         )
 
         malicious_title = (
@@ -110,12 +109,12 @@ class TestPromptStillParseableAfterDelimiters:
         items = [make_extracted_item(title=malicious_title, text="", score=1)]
 
         response_content = json.dumps([{"idx": 0, "is_news": False}])
-        mock_client = MagicMock(spec=openai.AsyncOpenAI)
-        mock_client.chat = MagicMock()
-        mock_client.chat.completions = MagicMock()
-        mock_client.chat.completions.create = AsyncMock(
+        mock_client = MagicMock(spec=anthropic.AsyncAnthropic)
+        mock_client.messages = MagicMock()
+        mock_client.messages.create = AsyncMock(
             return_value=SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content=response_content))]
+                stop_reason="end_turn",
+                content=[SimpleNamespace(type="text", text=response_content)],
             )
         )
 
@@ -127,5 +126,5 @@ class TestPromptStillParseableAfterDelimiters:
             results = await classifier.classify(items)
 
         assert results == []
-        prompt_sent = mock_client.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+        prompt_sent = mock_client.messages.create.call_args.kwargs["messages"][0]["content"]
         assert prompt_sent.count('<item_content idx="0">') == 1

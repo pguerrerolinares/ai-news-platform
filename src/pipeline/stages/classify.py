@@ -25,13 +25,13 @@ _HIGH_CONFIDENCE_THRESHOLD = 3
 
 
 @functools.cache
-def _warn_no_openai_api_key() -> None:
+def _warn_no_llm_api_key() -> None:
     """Log once per process that ambiguous items are classified keyword-only (#32).
 
     Without an API key, classification silently degrades to KeywordClassifier
     for every ambiguous item; without this the operator has no signal at all.
     """
-    logger.warning("classifier_no_openai_api_key_using_keyword_fallback")
+    logger.warning("classifier_no_llm_api_key_using_keyword_fallback")
 
 
 async def run_classification(items: list[ExtractedItem]) -> list[ClassifiedItem]:
@@ -80,10 +80,10 @@ async def run_classification(items: list[ExtractedItem]) -> list[ClassifiedItem]
         # Classify ambiguous items via LLM (or keyword fallback if no API key)
         llm_classified: list[ClassifiedItem] = []
         if ambiguous:
-            if settings.openai_api_key:
+            if settings.anthropic_api_key:
                 classifier = LLMClassifier()
             else:
-                _warn_no_openai_api_key()
+                _warn_no_llm_api_key()
                 classifier = KeywordClassifier()
             llm_classified = await classifier.classify(ambiguous)
 

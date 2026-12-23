@@ -7,7 +7,7 @@ import json
 import uuid
 from collections.abc import AsyncGenerator
 
-import openai
+import anthropic
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import get_settings
@@ -16,6 +16,8 @@ from src.core.models import NewsItem
 from src.rag.retriever import EmbeddingUnavailableError, Retriever
 
 logger = get_logger(__name__)
+
+_MAX_TOKENS = 8000
 
 SYSTEM_PROMPT = (
     "You are an expert AI and technology news assistant. "
@@ -32,20 +34,16 @@ class ChatService:
     def __init__(
         self,
         retriever: Retriever | None = None,
-        llm_client: openai.AsyncOpenAI | None = None,
+        llm_client: anthropic.AsyncAnthropic | None = None,
     ) -> None:
         settings = get_settings()
         self._retriever = retriever or Retriever()
         if llm_client is not None:
             self._llm = llm_client
         else:
-            self._llm = openai.AsyncOpenAI(
-                api_key=settings.openai_api_key,
-                base_url=settings.openai_base_url,
-            )
-        self._model = settings.openai_model
-        self._temperature = settings.openai_temperature
-        self._extra_body = settings.openai_extra_body
+            self._llm = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+        self._model = settings.anthropic_model
+        self._effort = settings.anthropic_effort
 
     @staticmethod
     def _generate_msg_id() -> str:
@@ -154,20 +152,14 @@ class ChatService:
         # 3. Stream LLM response
         try:
             async with asyncio.timeout(30):
-                stream = await self._llm.chat.completions.create(
+                async with self._llm.messages.stream(
                     model=self._model,
-                    messages=[
-                        {"role": "system", "content": SYSTEM_PROMPT},
-                        {"role": "user", "content": user_message},
-                    ],
-                    temperature=self._temperature,
-                    extra_body=self._extra_body,
-                    stream=True,
-                )
-
-                async for chunk in stream:
-                    content = chunk.choices[0].delta.content
-                    if content:
+                    max_tokens=_MAX_TOKENS,
+                    system=SYSTEM_PROMPT,
+                    messages=[{"role": "user", "content": user_message}],
+                    output_config={"effort": self._effort},
+                ) as stream:
+                    async for content in stream.text_stream:
                         yield self._sse_event(
                             "message",
                             {
@@ -176,6 +168,9 @@ class ChatService:
                                 "content": content,
                             },
                         )
+                    final = await stream.get_final_message()
+                if final.stop_reason != "end_turn":
+                    raise RuntimeError(f"incomplete answer: stop_reason={final.stop_reason}")
 
         except TimeoutError:
             logger.error("chat_stream_timeout", question=question[:100])

@@ -1,7 +1,7 @@
 # ADR-003: LLM classifier en kimi-k2.6 sin thinking + errores de config/cuenta fallan el run
 
 **Date**: 2026-09-13
-**Status**: Accepted
+**Status**: Model choice superseded by ADR-007; the fail-loud rule still applies
 **Track**: B (medium risk — changes classification output volume and pipeline failure semantics)
 
 ## Context

@@ -30,7 +30,7 @@ def _make_settings(**overrides) -> Settings:
         "trusted_news_domains": (
             "openai.com,anthropic.com,deepmind.google,arxiv.org," "github.com,techcrunch.com"
         ),
-        "openai_api_key": "",
+        "anthropic_api_key": "",
     }
     defaults.update(overrides)
     return Settings(**defaults)

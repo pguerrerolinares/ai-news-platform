@@ -1,6 +1,6 @@
 # ADR-004: Kimi/Moonshot as Primary LLM
 
-## Status: Accepted
+## Status: Superseded by [ADR-007](../../adr/007-llm-anthropic-haiku.md)
 ## Date: 2026-02-17
 
 ## Context

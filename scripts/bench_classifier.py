@@ -19,20 +19,20 @@ This script imports the production `LLMClassifier._classify_batch` from
 `src.classifiers.llm` -- prompt, parser, AND the accept/reject decision
 (is_news, enabled topic, relevance >= MIN_RELEVANCE_SCORE) -- so the bench
 cannot drift from what the pipeline actually does. `--model` and the enabled
-topics are explicit inputs; temperature/extra_body come from settings
-(OPENAI_TEMPERATURE / OPENAI_EXTRA_BODY), same knobs production uses -- set
-them to match whichever --model you're benchmarking (e.g. kimi-k3 requires
-OPENAI_TEMPERATURE=1.0). A non-parseable LLM response raises `LLMParseError`
+topics are explicit inputs; the thinking effort comes from settings
+(ANTHROPIC_EFFORT), same knob production uses. The Kimi numbers in ADR-003
+can't be re-run from here since ADR-007 moved the classifier to the Anthropic
+API. A non-parseable LLM response raises `LLMParseError`
 and aborts the run (fail-loud): ADR-003 measured "LLM only", so silently
 falling back to keywords here would contaminate the metric.
 
 Cost comes from the API-reported token usage (`response.usage`), captured by
 wrapping the client (`UsageRecordingClient`) -- no change to production code.
-It's multiplied by the model's published price (ADR-003). Cost prints "n/a"
+It's multiplied by the model's published price (ADR-007). Cost prints "n/a"
 if the API returned no usage, or the model has no listed price.
 
 Usage:
-    python scripts/bench_classifier.py --dataset labels.jsonl --model kimi-k2.6 --runs 2
+    python scripts/bench_classifier.py --dataset labels.jsonl --model claude-haiku-5-5 --runs 2
     python scripts/bench_classifier.py --dataset synthetic.jsonl --dry-run  # no network, no API key
 """
 
@@ -49,7 +49,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import openai
+import anthropic
 
 from src.classifiers.keyword import TOPIC_DEFINITIONS
 from src.classifiers.llm import BATCH_SIZE, LLMClassifier
@@ -58,11 +58,12 @@ from src.extractors.base import ExtractedItem
 
 VALID_LABELS = {"news", "not_news", "ambiguous"}
 
-# Published price per 1M tokens (input, output), from ADR-003. Unknown models
+# Published price per 1M tokens (input, output), from ADR-007. Unknown models
 # print "n/a" for cost instead of guessing.
 PRICING_PER_1M_USD: dict[str, tuple[float, float]] = {
-    "kimi-k2.6": (0.95, 4.00),
-    "kimi-k3": (3.00, 15.00),
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-6": (2.00, 10.00),
+    "claude-opus-5-6": (4.00, 20.00),
 }
 
 
@@ -87,7 +88,7 @@ class RunScore:
 
 
 class FakeLLMClient:
-    """Deterministic, network-free stand-in for `openai.AsyncOpenAI` (--dry-run).
+    """Deterministic, network-free stand-in for `anthropic.AsyncAnthropic` (--dry-run).
 
     NOT a classifier: it exists to smoke-test the script's wiring (batching,
     prompt building, parsing, scoring, table rendering) without a real API
@@ -98,7 +99,7 @@ class FakeLLMClient:
     """
 
     def __init__(self) -> None:
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+        self.messages = SimpleNamespace(create=self._create)
 
     async def _create(self, *, model: str, messages: list[dict], **_kwargs: Any) -> SimpleNamespace:
         user_prompt = messages[-1]["content"]
@@ -114,17 +115,19 @@ class FakeLLMClient:
             for i in range(n_items)
         ]
         content = json.dumps(fake_results)
-        message = SimpleNamespace(content=content)
-        choice = SimpleNamespace(message=message)
         usage = SimpleNamespace(
-            prompt_tokens=len(user_prompt) // 4,
-            completion_tokens=len(content) // 4,
+            input_tokens=len(user_prompt) // 4,
+            output_tokens=len(content) // 4,
         )
-        return SimpleNamespace(choices=[choice], usage=usage)
+        return SimpleNamespace(
+            stop_reason="end_turn",
+            content=[SimpleNamespace(type="text", text=content)],
+            usage=usage,
+        )
 
 
 class UsageRecordingClient:
-    """Wraps an OpenAI-compatible client and accumulates token usage per run.
+    """Wraps an Anthropic client and accumulates token usage per run.
 
     The bench already injects the `client` used by `LLMClassifier`, so this
     captures real `response.usage` without touching production code (`llm_call`
@@ -137,15 +140,15 @@ class UsageRecordingClient:
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.usage_seen = False
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+        self.messages = SimpleNamespace(create=self._create)
 
     async def _create(self, **kwargs: Any) -> Any:
-        response = await self._inner.chat.completions.create(**kwargs)
+        response = await self._inner.messages.create(**kwargs)
         usage = getattr(response, "usage", None)
         if usage is not None:
             self.usage_seen = True
-            self.prompt_tokens += usage.prompt_tokens
-            self.completion_tokens += usage.completion_tokens
+            self.prompt_tokens += usage.input_tokens
+            self.completion_tokens += usage.output_tokens
         return response
 
 
@@ -289,7 +292,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--dataset", required=True, type=Path, help="Path to a labeled .jsonl dataset."
     )
     parser.add_argument(
-        "--model", default=None, help="Model name for the API call (default: OPENAI_MODEL setting)."
+        "--model",
+        default=None,
+        help="Model name for the API call (default: ANTHROPIC_MODEL setting).",
     )
     parser.add_argument(
         "--runs", type=int, default=2, help="Runs per config, averaged (default: 2, per ADR-003)."
@@ -310,7 +315,7 @@ async def _run(args: argparse.Namespace) -> int:
         return 1
 
     settings = get_settings()
-    model = args.model or settings.openai_model
+    model = args.model or settings.anthropic_model
     enabled_topics = settings.topics_list
     topics_info = "\n".join(
         f'- "{topic}": {data["description"]}'
@@ -323,9 +328,7 @@ async def _run(args: argparse.Namespace) -> int:
         inner_client: Any = (
             FakeLLMClient()
             if args.dry_run
-            else openai.AsyncOpenAI(
-                api_key=settings.openai_api_key, base_url=settings.openai_base_url
-            )
+            else anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
         )
         client = UsageRecordingClient(inner_client)
         predictions = await classify_dataset(
