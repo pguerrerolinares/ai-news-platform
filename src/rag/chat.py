@@ -55,6 +55,11 @@ class ChatService:
         """Format a single SSE frame with event type and JSON data."""
         return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
 
+    @classmethod
+    def _sse_error(cls, msg_id: str, code: str, message: str) -> str:
+        """Format an SSE error frame."""
+        return cls._sse_event("error", {"id": msg_id, "error": {"code": code, "message": message}})
+
     def _build_context(self, items: list[NewsItem]) -> str:
         """Format retrieved items as context for the LLM prompt."""
         if not items:
@@ -102,14 +107,7 @@ class ChatService:
         msg_id = self._generate_msg_id()
 
         if not question.strip():
-            msg = "Question cannot be empty"
-            yield self._sse_event(
-                "error",
-                {
-                    "id": msg_id,
-                    "error": {"code": "INVALID_INPUT", "message": msg},
-                },
-            )
+            yield self._sse_error(msg_id, "INVALID_INPUT", "Question cannot be empty")
             yield self._sse_event("done", {"id": msg_id})
             return
 
@@ -129,17 +127,10 @@ class ChatService:
             )
         except EmbeddingUnavailableError:
             logger.error("chat_embed_failed", exc_info=True)
-            yield self._sse_event(
-                "error",
-                {
-                    "id": msg_id,
-                    "error": {
-                        "code": "EMBEDDING_UNAVAILABLE",
-                        "message": (
-                            "Semantic search unavailable: the question could not be embedded"
-                        ),
-                    },
-                },
+            yield self._sse_error(
+                msg_id,
+                "EMBEDDING_UNAVAILABLE",
+                "Semantic search unavailable: the question could not be embedded",
             )
             yield self._sse_event("done", {"id": msg_id})
             return
@@ -161,12 +152,7 @@ class ChatService:
                 ) as stream:
                     async for content in stream.text_stream:
                         yield self._sse_event(
-                            "message",
-                            {
-                                "id": msg_id,
-                                "type": "token",
-                                "content": content,
-                            },
+                            "message", {"id": msg_id, "type": "token", "content": content}
                         )
                     final = await stream.get_final_message()
                 if final.stop_reason != "end_turn":
@@ -174,39 +160,15 @@ class ChatService:
 
         except TimeoutError:
             logger.error("chat_stream_timeout", question=question[:100])
-            yield self._sse_event(
-                "error",
-                {
-                    "id": msg_id,
-                    "error": {
-                        "code": "LLM_TIMEOUT",
-                        "message": "AI response timed out",
-                    },
-                },
-            )
+            yield self._sse_error(msg_id, "LLM_TIMEOUT", "AI response timed out")
 
         except Exception as exc:
             logger.error("chat_stream_error", error=str(exc))
-            yield self._sse_event(
-                "error",
-                {
-                    "id": msg_id,
-                    "error": {
-                        "code": "CHAT_ERROR",
-                        "message": "Error generating response",
-                    },
-                },
-            )
+            yield self._sse_error(msg_id, "CHAT_ERROR", "Error generating response")
 
         # 4. Send sources
-        sources = self._build_sources(items)
         yield self._sse_event(
-            "message",
-            {
-                "id": msg_id,
-                "type": "sources",
-                "content": sources,
-            },
+            "message", {"id": msg_id, "type": "sources", "content": self._build_sources(items)}
         )
 
         # 5. Done

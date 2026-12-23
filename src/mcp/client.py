@@ -9,7 +9,7 @@ import httpx
 
 _TIMEOUT = httpx.Timeout(30.0)
 
-_Params = dict[str, str | int | float]
+_Params = dict[str, str | int | float | None]
 
 
 class APIRequestError(Exception):
@@ -124,11 +124,14 @@ class APIClient:
     ) -> Any:
         """GET *path* with auth, refreshing the guest token once on 401.
 
+        ``None`` params are dropped: httpx would send them as empty strings.
+
         The MCP server is long-lived but guest tokens are short-lived, so a cached
         token eventually expires. On 401 we re-acquire once and retry; the refresh
         itself is serialized through ``_refresh_token`` so N concurrent calls that all
         401 on the same stale token trigger a single guest-token POST, not N.
         """
+        params = {k: v for k, v in (params or {}).items() if v is not None}
         await self._ensure_token()
         used_token = self.token
         resp = await self._send(path, params, forwarded_for)
@@ -150,15 +153,14 @@ class APIClient:
         limit: int = 10,
         forwarded_for: str | None = None,
     ) -> list[dict[str, Any]]:
-        params: _Params = {"q": q, "limit": limit}
-        for key, value in (
-            ("topic", topic),
-            ("source", source),
-            ("date_from", date_from),
-            ("date_to", date_to),
-        ):
-            if value:
-                params[key] = value
+        params: _Params = {
+            "q": q,
+            "limit": limit,
+            "topic": topic,
+            "source": source,
+            "date_from": date_from,
+            "date_to": date_to,
+        }
         if mode == "semantic":
             params["recent_first"] = "false"
             return await self._get("/api/search/semantic", params, forwarded_for=forwarded_for)
@@ -184,11 +186,13 @@ class APIClient:
         max_distance: float | None = None,
         forwarded_for: str | None = None,
     ) -> dict[str, Any]:
-        params: _Params = {"q": q, "method": method, "granularity": granularity}
-        if since:
-            params["since"] = since
-        if max_distance is not None:
-            params["max_distance"] = max_distance
+        params: _Params = {
+            "q": q,
+            "method": method,
+            "granularity": granularity,
+            "since": since,
+            "max_distance": max_distance,
+        }
         return await self._get("/api/stats/trend", params, forwarded_for=forwarded_for)
 
     async def get_top(
@@ -200,9 +204,5 @@ class APIClient:
         limit: int = 10,
         forwarded_for: str | None = None,
     ) -> list[dict[str, Any]]:
-        params: _Params = {"days": days, "limit": limit}
-        if topic:
-            params["topic"] = topic
-        if source:
-            params["source"] = source
+        params: _Params = {"days": days, "limit": limit, "topic": topic, "source": source}
         return await self._get("/api/items/top", params, forwarded_for=forwarded_for)

@@ -1,18 +1,22 @@
 """API routes for aggregate statistics."""
 
+from collections import Counter
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from datetime import date as date_type
-from typing import Literal
+from functools import lru_cache
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from slowapi import Limiter
-from sqlalchemy import ColumnElement, Date, case, cast, func, select
+from sqlalchemy import ColumnElement, Date, Row, case, cast, func, select
 from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth import UserClaims, require_auth_or_guest
 from src.api.caching import set_cache_header
 from src.api.errors import APIError
+from src.api.pagination import filter_items
 from src.api.ratelimit import get_client_ip
 from src.api.routes.search import _ts_query
 from src.api.schemas import (
@@ -45,22 +49,18 @@ logger = get_logger(__name__)
 _TREND_DEFAULT_DAYS = 182  # ~6 months
 _TREND_MAX_DAYS = 730  # 24 months
 
-# Module-level singleton, same pattern as search.py's retriever.
-_embedding_service: EmbeddingService | None = None
 
-
+# Cached singleton, same pattern as search.py's retriever.
+@lru_cache
 def _get_embedding_service() -> EmbeddingService:
-    global _embedding_service
-    if _embedding_service is None:
-        _embedding_service = EmbeddingService()
-    return _embedding_service
+    return EmbeddingService()
 
 
 def _build_date_filter(
     date_from: date_type | None,
     date_to: date_type | None,
     days: int,
-) -> "ColumnElement[bool]":
+) -> ColumnElement[bool]:
     """Build a date filter from either a date range or a days lookback."""
     if (date_from is None) != (date_to is None):
         raise HTTPException(
@@ -77,6 +77,23 @@ def _build_date_filter(
             effective_date < day_end_exclusive(date_to)
         )
     return effective_date >= since_days(days)
+
+
+async def _counts_by_day(
+    session: AsyncSession,
+    where: ColumnElement[bool],
+    *group: Any,
+    newest_first: bool = False,
+) -> Sequence[Row[Any]]:
+    """Item count per UTC day (``date``, *group*, ``count``), optionally split by *group*."""
+    day = func.date(effective_date)
+    result = await session.execute(
+        select(day.label("date"), *group, func.count(NewsItem.id).label("count"))
+        .where(where)
+        .group_by(day, *group)
+        .order_by(day.desc() if newest_first else day.asc(), *group)
+    )
+    return result.all()
 
 
 @router.get(
@@ -101,9 +118,7 @@ async def stats_summary(
             func.count(NewsItem.id).label("total"),
             func.count(case((is_today, NewsItem.id))).label("items_today"),
             func.count(func.distinct(NewsItem.source)).label("sources"),
-            func.count(func.distinct(case((NewsItem.topic.isnot(None), NewsItem.topic)))).label(
-                "topics"
-            ),
+            func.count(func.distinct(NewsItem.topic)).label("topics"),
             func.count(case((NewsItem.trending.is_(True) & is_today, NewsItem.id))).label(
                 "trending"
             ),
@@ -183,19 +198,9 @@ async def stats_by_date(
 ) -> list[StatsDateResponse]:
     """Get item count grouped by date for the last N days, or a custom date range."""
     date_filter = _build_date_filter(date_from, date_to, days)
-    eff_date = func.date(effective_date)
-
-    result = await session.execute(
-        select(
-            eff_date.label("date"),
-            func.count(NewsItem.id).label("count"),
-        )
-        .where(date_filter)
-        .group_by(eff_date)
-        .order_by(eff_date.desc())
-    )
+    rows = await _counts_by_day(session, date_filter, newest_first=True)
     set_cache_header(response)
-    return [StatsDateResponse(date=row.date, count=row.count) for row in result.all()]
+    return [StatsDateResponse(date=day, count=count) for day, count in rows]
 
 
 @router.get(
@@ -215,22 +220,10 @@ async def stats_by_topic_date(
 ) -> list[StatsGroupDateResponse]:
     """Get item count grouped by topic and date for the last N days, or a custom range."""
     date_filter = _build_date_filter(date_from, date_to, days)
-    eff_date = func.date(effective_date)
-
-    result = await session.execute(
-        select(
-            eff_date.label("date"),
-            NewsItem.topic.label("group"),
-            func.count(NewsItem.id).label("count"),
-        )
-        .where(date_filter & NewsItem.topic.isnot(None))
-        .group_by(eff_date, NewsItem.topic)
-        .order_by(eff_date.asc(), NewsItem.topic.asc())
-    )
+    rows = await _counts_by_day(session, date_filter & NewsItem.topic.isnot(None), NewsItem.topic)
     set_cache_header(response)
     return [
-        StatsGroupDateResponse(date=row.date, group=row.group, count=row.count)
-        for row in result.all()
+        StatsGroupDateResponse(date=day, group=group, count=count) for day, group, count in rows
     ]
 
 
@@ -248,21 +241,10 @@ async def stats_by_source_date(
     _user: UserClaims = Depends(require_auth_or_guest),
 ) -> list[StatsGroupDateResponse]:
     """Get item count grouped by source and date for the last N days."""
-    eff_date = func.date(effective_date)
-    result = await session.execute(
-        select(
-            eff_date.label("date"),
-            NewsItem.source.label("group"),
-            func.count(NewsItem.id).label("count"),
-        )
-        .where(effective_date >= since_days(days))
-        .group_by(eff_date, NewsItem.source)
-        .order_by(eff_date.asc(), NewsItem.source.asc())
-    )
+    rows = await _counts_by_day(session, effective_date >= since_days(days), NewsItem.source)
     set_cache_header(response)
     return [
-        StatsGroupDateResponse(date=row.date, group=row.group, count=row.count)
-        for row in result.all()
+        StatsGroupDateResponse(date=day, group=group, count=count) for day, group, count in rows
     ]
 
 
@@ -280,18 +262,11 @@ async def stats_trending_timeline(
     _user: UserClaims = Depends(require_auth_or_guest),
 ) -> list[StatsDateResponse]:
     """Get trending item count by date for the last N days."""
-    eff_date = func.date(effective_date)
-    result = await session.execute(
-        select(
-            eff_date.label("date"),
-            func.count(NewsItem.id).label("count"),
-        )
-        .where((effective_date >= since_days(days)) & NewsItem.trending.is_(True))
-        .group_by(eff_date)
-        .order_by(eff_date.asc())
+    rows = await _counts_by_day(
+        session, (effective_date >= since_days(days)) & NewsItem.trending.is_(True)
     )
     set_cache_header(response)
-    return [StatsDateResponse(date=row.date, count=row.count) for row in result.all()]
+    return [StatsDateResponse(date=day, count=count) for day, count in rows]
 
 
 _SCORE_BUCKETS = [
@@ -320,13 +295,6 @@ async def stats_score_distribution(
     _user: UserClaims = Depends(require_auth_or_guest),
 ) -> list[ScoreDistributionResponse]:
     """Get score distribution as histogram buckets."""
-    # Build base filter (date + non-null score + optional source/topic)
-    base_filter = (effective_date >= since_days(days)) & NewsItem.score.isnot(None)
-    if source:
-        base_filter = base_filter & (NewsItem.source == source)
-    if topic:
-        base_filter = base_filter & (NewsItem.topic == topic)
-
     # Single query: one COUNT per bucket using CASE expressions
     bucket_exprs = []
     for label, min_score, max_score in _SCORE_BUCKETS:
@@ -335,7 +303,10 @@ async def stats_score_distribution(
             cond = cond & (NewsItem.score <= max_score)
         bucket_exprs.append(func.count(case((cond, NewsItem.id))).label(label))
 
-    query = select(*bucket_exprs).where(base_filter)
+    query = select(*bucket_exprs).where(
+        effective_date >= since_days(days), NewsItem.score.isnot(None)
+    )
+    query = filter_items(query, topic=topic, source=source)
     row = (await session.execute(query)).one()
 
     set_cache_header(response)
@@ -475,15 +446,14 @@ async def stats_trend(
         .group_by(bucket)
     )
 
-    counts: dict[tuple[date_type, str], int] = {}
-    bands: dict[tuple[date_type, str, int], int] = {}
+    counts: Counter[tuple[date_type, str]] = Counter()
+    bands: Counter[tuple[date_type, str, int]] = Counter()
     for bucket_start, source, band_idx, is_within_max, n in (
         await session.execute(band_stmt)
     ).all():
-        key = (bucket_start, source, band_idx)
-        bands[key] = bands.get(key, 0) + n
+        bands[(bucket_start, source, band_idx)] += n
         if is_within_max:
-            counts[(bucket_start, source)] = counts.get((bucket_start, source), 0) + n
+            counts[(bucket_start, source)] += n
     totals = {row[0]: row[1] for row in (await session.execute(total_stmt)).all()}
 
     return TrendResponse(

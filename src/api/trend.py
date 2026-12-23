@@ -11,6 +11,7 @@ shape of the distribution instead of trusting a single number.
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import date, timedelta
 
 from src.api.schemas import TrendBucket
@@ -74,10 +75,10 @@ def build_buckets(
         total = totals.get(start, 0)
         by_distance = None
         if bands is not None:
-            band_counts: dict[int, int] = {}
+            band_counts: Counter[int] = Counter()
             for (bucket, _source, band), n in bands.items():
                 if bucket == start:
-                    band_counts[band] = band_counts.get(band, 0) + n
+                    band_counts[band] += n
             by_distance = _cumulative_by_distance(band_counts)
         buckets.append(
             TrendBucket(

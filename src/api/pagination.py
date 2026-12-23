@@ -1,13 +1,17 @@
-"""Pagination utilities for API endpoints."""
+"""Filtering and pagination shared by the item listing endpoints."""
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from datetime import date
+from typing import Any
+
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute
 from starlette.responses import Response
 
+from src.api.schemas import NewsItemResponse
 from src.core.models import NewsItem
+from src.core.queries import day_end_exclusive, day_start, effective_date
 
 
 def set_total_count_header(response: Response, count: int) -> None:
@@ -15,16 +19,38 @@ def set_total_count_header(response: Response, count: int) -> None:
     response.headers["X-Total-Count"] = str(count)
 
 
-async def count_query(
-    session: AsyncSession,
-    query: select,  # type: ignore[type-arg]
-    pk: InstrumentedAttribute = NewsItem.id,
-) -> int:
-    """Count rows matching *query* via a subquery on *pk*.
+def filter_items(
+    query: Select[Any],
+    *,
+    topic: str | None = None,
+    source: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> Select[Any]:
+    """Apply the common optional item filters (dates inclusive); empty values are ignored."""
+    if topic:
+        query = query.where(NewsItem.topic == topic)
+    if source:
+        query = query.where(NewsItem.source == source)
+    if date_from:
+        query = query.where(effective_date >= day_start(date_from))
+    if date_to:
+        query = query.where(effective_date < day_end_exclusive(date_to))
+    return query
 
-    Uses ``with_only_columns`` so the original query's WHERE/JOIN clauses are
-    preserved while the SELECT list is reduced to the primary-key column before
-    wrapping in a COUNT subquery.
-    """
-    cq = select(func.count()).select_from(query.with_only_columns(pk).subquery())
-    return (await session.execute(cq)).scalar_one()
+
+async def fetch_page(
+    session: AsyncSession,
+    response: Response,
+    query: Select[Any],
+    *order_by: Any,
+    limit: int,
+    offset: int,
+) -> list[NewsItemResponse]:
+    """Run one page of a NewsItem *query* and set X-Total-Count to its unpaginated total."""
+    ids = query.with_only_columns(NewsItem.id).subquery()
+    total = (await session.execute(select(func.count()).select_from(ids))).scalar_one()
+    set_total_count_header(response, total)
+
+    result = await session.execute(query.order_by(*order_by).offset(offset).limit(limit))
+    return [NewsItemResponse.model_validate(item) for item in result.scalars().all()]

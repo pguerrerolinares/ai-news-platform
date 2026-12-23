@@ -13,13 +13,13 @@ from src.api.auth import UserClaims, require_auth_or_guest
 from src.api.caching import set_cache_header
 from src.api.errors import APIError
 from src.api.item_detail import to_item_detail
-from src.api.pagination import count_query, set_total_count_header
+from src.api.pagination import fetch_page, filter_items, set_total_count_header
 from src.api.ratelimit import get_client_ip
 from src.api.schemas import CountResponse, ErrorWrapper, NewsItemDetailResponse, NewsItemResponse
 from src.core.config import get_settings
 from src.core.database import get_session
 from src.core.models import ItemEmbedding, NewsItem
-from src.core.queries import day_end_exclusive, day_start, effective_date, since_days
+from src.core.queries import effective_date, since_days
 from src.feed.feed_builder import FeedBuilder
 
 router = APIRouter(prefix="/api/items", tags=["items"])
@@ -52,30 +52,20 @@ async def list_items(
     _user: UserClaims = Depends(require_auth_or_guest),
 ) -> list[NewsItemResponse]:
     """List news items with optional filters."""
-    query = select(NewsItem).options(*_DEFER_HEAVY_COLUMNS)
-
-    if source:
-        query = query.where(NewsItem.source == source)
-    if topic:
-        query = query.where(NewsItem.topic == topic)
-    if date_from:
-        query = query.where(effective_date >= day_start(date_from))
-    if date_to:
-        query = query.where(effective_date < day_end_exclusive(date_to))
+    query = filter_items(
+        select(NewsItem).options(*_DEFER_HEAVY_COLUMNS),
+        topic=topic,
+        source=source,
+        date_from=date_from,
+        date_to=date_to,
+    )
     if trending is not None:
         query = query.where(NewsItem.trending == trending)
-
-    # Count before pagination
-    total = await count_query(session, query)
-    set_total_count_header(response, total)
-
-    query = query.order_by(effective_date.desc()).offset(offset).limit(limit)
-
-    result = await session.execute(query)
-    items = result.scalars().all()
-
+    items = await fetch_page(
+        session, response, query, effective_date.desc(), limit=limit, offset=offset
+    )
     set_cache_header(response)
-    return [NewsItemResponse.model_validate(item) for item in items]
+    return items
 
 
 @router.get(
@@ -95,20 +85,14 @@ async def count_items(
     _user: UserClaims = Depends(require_auth_or_guest),
 ) -> CountResponse:
     """Count items matching filters."""
-    query = select(func.count(NewsItem.id))
-
-    if source:
-        query = query.where(NewsItem.source == source)
-    if topic:
-        query = query.where(NewsItem.topic == topic)
-    if date_from:
-        query = query.where(effective_date >= day_start(date_from))
-    if date_to:
-        query = query.where(effective_date < day_end_exclusive(date_to))
-
-    result = await session.execute(query)
-    count = result.scalar_one()
-
+    query = filter_items(
+        select(func.count(NewsItem.id)),
+        topic=topic,
+        source=source,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    count = (await session.execute(query)).scalar_one()
     set_cache_header(response)
     return CountResponse(count=count)
 
@@ -131,31 +115,24 @@ async def list_items_by_date(
     _user: UserClaims = Depends(require_auth_or_guest),
 ) -> list[NewsItemResponse]:
     """List news items for a specific date, sorted by score."""
-    query = (
-        select(NewsItem)
-        .options(*_DEFER_HEAVY_COLUMNS)
-        .where(
-            (effective_date >= day_start(item_date))
-            & (effective_date < day_end_exclusive(item_date))
-        )
+    query = filter_items(
+        select(NewsItem).options(*_DEFER_HEAVY_COLUMNS),
+        topic=topic,
+        source=source,
+        date_from=item_date,
+        date_to=item_date,
     )
-    if topic:
-        query = query.where(NewsItem.topic == topic)
-    if source:
-        query = query.where(NewsItem.source == source)
-
-    total = await count_query(session, query)
-    set_total_count_header(response, total)
-
-    query = (
-        query.order_by(NewsItem.score.desc().nulls_last(), effective_date.desc())
-        .offset(offset)
-        .limit(limit)
+    items = await fetch_page(
+        session,
+        response,
+        query,
+        NewsItem.score.desc().nulls_last(),
+        effective_date.desc(),
+        limit=limit,
+        offset=offset,
     )
-    result = await session.execute(query)
-    items = result.scalars().all()
     set_cache_header(response)
-    return [NewsItemResponse.model_validate(item) for item in items]
+    return items
 
 
 @router.get(
@@ -181,23 +158,18 @@ async def list_trending_items(
         .options(*_DEFER_HEAVY_COLUMNS)
         .where(NewsItem.trending.is_(True) & (effective_date >= since_days(days)))
     )
-    if topic:
-        query = query.where(NewsItem.topic == topic)
-    if source:
-        query = query.where(NewsItem.source == source)
-
-    total = await count_query(session, query)
-    set_total_count_header(response, total)
-
-    query = (
-        query.order_by(NewsItem.score.desc().nulls_last(), effective_date.desc())
-        .offset(offset)
-        .limit(limit)
+    query = filter_items(query, topic=topic, source=source)
+    items = await fetch_page(
+        session,
+        response,
+        query,
+        NewsItem.score.desc().nulls_last(),
+        effective_date.desc(),
+        limit=limit,
+        offset=offset,
     )
-    result = await session.execute(query)
-    items = result.scalars().all()
     set_cache_header(response)
-    return [NewsItemResponse.model_validate(item) for item in items]
+    return items
 
 
 @router.get(
@@ -217,23 +189,17 @@ async def list_today_items(
 ) -> list[NewsItemResponse]:
     """List today's news items, sorted chronologically (newest first)."""
     today = datetime.now(tz=UTC).date()
-    query = (
-        select(NewsItem)
-        .options(*_DEFER_HEAVY_COLUMNS)
-        .where((effective_date >= day_start(today)) & (effective_date < day_end_exclusive(today)))
+    query = filter_items(
+        select(NewsItem).options(*_DEFER_HEAVY_COLUMNS),
+        topic=topic,
+        date_from=today,
+        date_to=today,
     )
-    if topic:
-        query = query.where(NewsItem.topic == topic)
-
-    # Count before pagination
-    total = await count_query(session, query)
-    set_total_count_header(response, total)
-
-    query = query.order_by(effective_date.desc()).offset(offset).limit(limit)
-    result = await session.execute(query)
-    items = result.scalars().all()
+    items = await fetch_page(
+        session, response, query, effective_date.desc(), limit=limit, offset=offset
+    )
     set_cache_header(response)
-    return [NewsItemResponse.model_validate(item) for item in items]
+    return items
 
 
 @router.get(
@@ -259,19 +225,17 @@ async def list_top_items(
         .options(*_DEFER_HEAVY_COLUMNS)
         .where((effective_date >= since_days(days)) & NewsItem.composite_score.isnot(None))
     )
-    if topic:
-        query = query.where(NewsItem.topic == topic)
-    if source:
-        query = query.where(NewsItem.source == source)
-
-    total = await count_query(session, query)
-    set_total_count_header(response, total)
-
-    query = query.order_by(NewsItem.composite_score.desc().nulls_last()).offset(offset).limit(limit)
-    result = await session.execute(query)
-    items = result.scalars().all()
+    query = filter_items(query, topic=topic, source=source)
+    items = await fetch_page(
+        session,
+        response,
+        query,
+        NewsItem.composite_score.desc().nulls_last(),
+        limit=limit,
+        offset=offset,
+    )
     set_cache_header(response)
-    return [NewsItemResponse.model_validate(item) for item in items]
+    return items
 
 
 @router.get(
@@ -312,19 +276,12 @@ async def list_latest_items(
     # Chronological (sort=recent) — with time window
     cutoff = datetime.now(tz=UTC) - timedelta(hours=48)
     query = select(NewsItem).options(*_DEFER_HEAVY_COLUMNS).where(effective_date >= cutoff)
-    if topic:
-        query = query.where(NewsItem.topic == topic)
-    if source:
-        query = query.where(NewsItem.source == source)
-
-    total = await count_query(session, query)
-    set_total_count_header(response, total)
-
-    query = query.order_by(effective_date.desc()).offset(offset).limit(limit)
-    result = await session.execute(query)
-    items = result.scalars().all()
+    query = filter_items(query, topic=topic, source=source)
+    items = await fetch_page(
+        session, response, query, effective_date.desc(), limit=limit, offset=offset
+    )
     set_cache_header(response)
-    return [NewsItemResponse.model_validate(item) for item in items]
+    return items
 
 
 @router.get(
