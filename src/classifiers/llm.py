@@ -21,6 +21,7 @@ from src.classifiers.keyword import (
 )
 from src.core.config import get_settings
 from src.core.logging import get_logger
+from src.core.metrics import llm_parse_failures_total
 from src.extractors.base import ExtractedItem
 
 logger = get_logger(__name__)
@@ -100,23 +101,12 @@ def _parse_llm_json(raw: str) -> list[dict]:
     cleaned = re.sub(r"\s*```$", "", cleaned)
     cleaned = cleaned.strip()
 
-    # Try direct parse
-    try:
-        result = json.loads(cleaned)
-        if isinstance(result, list):
-            return result
-    except json.JSONDecodeError:
-        pass
-
-    # Fallback: extract outermost array (first '[' to last ']'), in case the
-    # LLM wrapped it in prose despite instructions.
+    # First '[' to last ']': the whole response, or the array inside any prose around it.
     start = cleaned.find("[")
     end = cleaned.rfind("]")
     if start != -1 and end > start:
         try:
-            result = json.loads(cleaned[start : end + 1])
-            if isinstance(result, list):
-                return result
+            return json.loads(cleaned[start : end + 1])
         except json.JSONDecodeError:
             pass
 
@@ -135,6 +125,15 @@ def _escape_item_content(text: str) -> str:
     content otherwise readable.
     """
     return text.replace("<", "&lt;").replace(">", "&gt;")
+
+
+def build_topics_info(enabled_topics: list[str]) -> str:
+    """Render the enabled topics as the prompt's topic list."""
+    return "\n".join(
+        f'- "{topic}": {data["description"]}'
+        for topic, data in TOPIC_DEFINITIONS.items()
+        if topic in enabled_topics
+    )
 
 
 def _build_prompt(batch: list[ExtractedItem], topics_info: str) -> str:
@@ -240,19 +239,12 @@ class LLMClassifier(BaseClassifier):
         enabled_topics = settings.topics_list
         min_relevance = settings.min_relevance_score
 
-        # Build topics info string
-        topics_info = "\n".join(
-            f'- "{topic}": {data["description"]}'
-            for topic, data in TOPIC_DEFINITIONS.items()
-            if topic in enabled_topics
-        )
-
+        topics_info = build_topics_info(enabled_topics)
         client = self._get_client()
         model = settings.anthropic_model
 
         # Process batches concurrently, bounded to 3 in-flight to respect rate limits
         sem = asyncio.Semaphore(3)
-        starts = list(range(0, len(items), BATCH_SIZE))
 
         async def _bounded(batch_start: int) -> list[ClassifiedItem]:
             batch = items[batch_start : batch_start + BATCH_SIZE]
@@ -262,8 +254,6 @@ class LLMClassifier(BaseClassifier):
                         client, model, batch, topics_info, enabled_topics, min_relevance
                     )
                 except LLMParseError as exc:
-                    from src.core.metrics import llm_parse_failures_total
-
                     llm_parse_failures_total.inc()
                     logger.error(
                         "llm_response_not_parseable",
@@ -271,7 +261,6 @@ class LLMClassifier(BaseClassifier):
                         batch_size=len(batch),
                         error=str(exc),
                     )
-                    return await self._fallback.classify(batch)
                 except Exception as exc:
                     if _is_config_or_account_error(exc):
                         logger.error(
@@ -286,11 +275,10 @@ class LLMClassifier(BaseClassifier):
                         batch_size=len(batch),
                         exc_info=True,
                     )
-                    return await self._fallback.classify(batch)
+                return await self._fallback.classify(batch)
 
-        batches: list[list[ClassifiedItem]] = await asyncio.gather(*[_bounded(s) for s in starts])
-        all_results: list[ClassifiedItem] = [item for batch in batches for item in batch]
-        return all_results
+        batches = await asyncio.gather(*[_bounded(s) for s in range(0, len(items), BATCH_SIZE)])
+        return [item for batch in batches for item in batch]
 
     async def _classify_batch(
         self,
@@ -303,47 +291,30 @@ class LLMClassifier(BaseClassifier):
     ) -> list[ClassifiedItem]:
         """Classify a single batch via LLM."""
         prompt = _build_prompt(batch, topics_info)
-        settings = get_settings()
         raw_response = await llm_call(
-            client,
-            model,
-            SYSTEM_MESSAGE,
-            prompt,
-            effort=settings.anthropic_effort,
+            client, model, SYSTEM_MESSAGE, prompt, effort=get_settings().anthropic_effort
         )
         parsed = _parse_llm_json(raw_response)
 
         results: list[ClassifiedItem] = []
         for entry in parsed:
             idx = entry.get("idx")
-            is_news = entry.get("is_news", False)
-
-            if idx is None or not isinstance(idx, int) or idx < 0 or idx >= len(batch):
-                continue
-
-            if not is_news:
+            if not isinstance(idx, int) or not 0 <= idx < len(batch) or not entry.get("is_news"):
                 continue
 
             topic = entry.get("topic", "")
             relevance = float(entry.get("relevance", 0.0))
-            summary = entry.get("summary")
-
-            if topic not in enabled_topics:
-                continue
-
-            if relevance < min_relevance:
+            if topic not in enabled_topics or relevance < min_relevance:
                 continue
 
             item = batch[idx]
-            priority = _calculate_priority(item, relevance)
-
             results.append(
                 ClassifiedItem(
                     item=item,
                     topic=topic,
                     relevance_score=relevance,
-                    summary=summary,
-                    priority=priority,
+                    summary=entry.get("summary"),
+                    priority=_calculate_priority(item, relevance),
                     classifier="llm",
                 )
             )

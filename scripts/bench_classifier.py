@@ -51,8 +51,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import anthropic
 
-from src.classifiers.keyword import TOPIC_DEFINITIONS
-from src.classifiers.llm import BATCH_SIZE, LLMClassifier
+from src.classifiers.llm import BATCH_SIZE, LLMClassifier, build_topics_info
 from src.core.config import get_settings
 from src.extractors.base import ExtractedItem
 
@@ -317,11 +316,7 @@ async def _run(args: argparse.Namespace) -> int:
     settings = get_settings()
     model = args.model or settings.anthropic_model
     enabled_topics = settings.topics_list
-    topics_info = "\n".join(
-        f'- "{topic}": {data["description"]}'
-        for topic, data in TOPIC_DEFINITIONS.items()
-        if topic in enabled_topics
-    )
+    topics_info = build_topics_info(enabled_topics)
 
     scores: list[RunScore] = []
     for _ in range(args.runs):

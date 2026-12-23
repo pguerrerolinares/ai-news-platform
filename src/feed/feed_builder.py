@@ -66,10 +66,9 @@ class FeedBuilder:
         )
 
         # Live rescore with current time
-        if all_candidates:
-            now = datetime.now(UTC)
-            for item in all_candidates:
-                item.composite_score = self._scorer.score_newsitem(item, now=now)
+        now = datetime.now(UTC)
+        for item in all_candidates:
+            item.composite_score = self._scorer.score_newsitem(item, now=now)
 
         # Collapse HF model variants (GGUF/GPTQ dedup)
         collapsed = collapse_variants(all_candidates)

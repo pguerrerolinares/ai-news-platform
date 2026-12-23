@@ -8,15 +8,24 @@ is unavailable.
 from __future__ import annotations
 
 import re
+from typing import TypedDict
 
 from src.classifiers.base import BaseClassifier, ClassifiedItem
 from src.core.config import get_settings
 from src.extractors.base import ExtractedItem
 
+
 # ---------------------------------------------------------------------------
 # Topic definitions with keyword lists
 # ---------------------------------------------------------------------------
-TOPIC_DEFINITIONS: dict[str, dict[str, list[str] | str]] = {
+class TopicDefinition(TypedDict):
+    """Keywords that match a topic, and the description the LLM prompt shows."""
+
+    keywords: list[str]
+    description: str
+
+
+TOPIC_DEFINITIONS: dict[str, TopicDefinition] = {
     "models": {
         "keywords": [
             "GPT",
@@ -224,32 +233,20 @@ def classify_by_keywords(item: ExtractedItem) -> tuple[str | None, float, int]:
         Tuple of (topic, relevance_score, match_count) or (None, 0.0, 0) if no match.
     """
     text = f"{item.title} {(item.text or '')[:500]}".lower()
-    scores: dict[str, int] = {}
+    match_counts = {
+        topic: sum(
+            re.search(rf"\b{re.escape(keyword.lower())}\b", text) is not None
+            for keyword in data["keywords"]
+        )
+        for topic, data in TOPIC_DEFINITIONS.items()
+    }
 
-    for topic, data in TOPIC_DEFINITIONS.items():
-        keywords = data["keywords"]
-        if not isinstance(keywords, list):
-            continue
-        count = 0
-        for keyword in keywords:
-            pattern = r"\b" + re.escape(keyword.lower()) + r"\b"
-            if re.search(pattern, text):
-                count += 1
-        scores[topic] = count
-
-    if scores:
-        best_topic = max(scores, key=lambda k: scores[k])
-        match_count = scores[best_topic]
-        if match_count == 0:
-            return None, 0.0, 0
-        keywords_list = TOPIC_DEFINITIONS[best_topic]["keywords"]
-        total = len(keywords_list) if isinstance(keywords_list, list) else 1
-        relevance = min(match_count / total * 3, 1.0)
-        if relevance < 0.1:
-            return None, 0.0, 0
-        return best_topic, relevance, match_count
-
-    return None, 0.0, 0
+    best_topic = max(match_counts, key=lambda topic: match_counts[topic])
+    match_count = match_counts[best_topic]
+    relevance = min(match_count / len(TOPIC_DEFINITIONS[best_topic]["keywords"]) * 3, 1.0)
+    if relevance < 0.1:
+        return None, 0.0, 0
+    return best_topic, relevance, match_count
 
 
 class KeywordClassifier(BaseClassifier):
@@ -272,13 +269,8 @@ class KeywordClassifier(BaseClassifier):
         for item in items:
             topic, relevance, _match_count = classify_by_keywords(item)
 
-            if topic is None or relevance < min_relevance:
+            if topic is None or relevance < min_relevance or topic not in enabled_topics:
                 continue
-
-            if topic not in enabled_topics:
-                continue
-
-            priority = _calculate_priority(item, relevance)
 
             results.append(
                 ClassifiedItem(
@@ -286,7 +278,7 @@ class KeywordClassifier(BaseClassifier):
                     topic=topic,
                     relevance_score=relevance,
                     summary=None,
-                    priority=priority,
+                    priority=_calculate_priority(item, relevance),
                 )
             )
 

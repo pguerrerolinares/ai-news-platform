@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import socket
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
-import pytest
-
+from src.classifiers.base import ClassifiedItem
 from src.core.config import Settings
-from src.core.ssrf import is_safe_url as _is_safe_url
 from src.validators.credibility import (
     CredibilityValidator,
     _analyze_news_tone,
     _extract_domain,
-    _is_duplicate_or_similar,
-    _jaccard_similarity,
     _score_engagement,
     _tokenize,
+    _tokens_similar,
 )
 from tests.factories import make_classified_item, make_extracted_item
 
@@ -36,14 +32,11 @@ def _make_settings(**overrides) -> Settings:
     return Settings(**defaults)
 
 
-def _make_public_addrinfo(ip: str = "93.184.216.34"):
-    """Create a mock getaddrinfo result for a public IP."""
-    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0))]
-
-
-def _make_private_addrinfo(ip: str = "192.168.1.1"):
-    """Create a mock getaddrinfo result for a private IP."""
-    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0))]
+def _score(item: ClassifiedItem) -> float:
+    """Score one item with the default trusted domains."""
+    CredibilityValidator()._score_item(item, _make_settings().trusted_news_domains_list)
+    assert item.credibility_score is not None
+    return item.credibility_score
 
 
 # ---------------------------------------------------------------------------
@@ -61,66 +54,6 @@ class TestExtractDomain:
 
     def test_returns_none_for_empty(self):
         assert _extract_domain("") is None
-
-
-# ---------------------------------------------------------------------------
-# _is_safe_url  (SSRF protection, async with non-blocking DNS)
-# ---------------------------------------------------------------------------
-def _mock_loop_getaddrinfo(return_value=None, side_effect=None):
-    """Create a patch for asyncio.get_event_loop().getaddrinfo."""
-    mock_loop = MagicMock()
-    mock_loop.getaddrinfo = AsyncMock(return_value=return_value, side_effect=side_effect)
-    return patch("src.core.ssrf.asyncio.get_event_loop", return_value=mock_loop)
-
-
-class TestIsSafeUrl:
-    @pytest.mark.asyncio
-    async def test_public_ip_is_safe(self):
-        with _mock_loop_getaddrinfo(return_value=_make_public_addrinfo("93.184.216.34")):
-            assert await _is_safe_url("https://example.com/article") is True
-
-    @pytest.mark.asyncio
-    async def test_private_ip_blocked(self):
-        with _mock_loop_getaddrinfo(return_value=_make_private_addrinfo("192.168.1.1")):
-            assert await _is_safe_url("https://internal.corp/secret") is False
-
-    @pytest.mark.asyncio
-    async def test_loopback_blocked(self):
-        with _mock_loop_getaddrinfo(return_value=_make_private_addrinfo("127.0.0.1")):
-            assert await _is_safe_url("https://localhost/admin") is False
-
-    @pytest.mark.asyncio
-    async def test_link_local_blocked(self):
-        with _mock_loop_getaddrinfo(return_value=_make_private_addrinfo("169.254.169.254")):
-            assert await _is_safe_url("http://169.254.169.254/latest/meta-data") is False
-
-    @pytest.mark.asyncio
-    async def test_ipv6_loopback_blocked(self):
-        ipv6_result = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 0, 0, 0))]
-        with _mock_loop_getaddrinfo(return_value=ipv6_result):
-            assert await _is_safe_url("https://[::1]/admin") is False
-
-    @pytest.mark.asyncio
-    async def test_ftp_scheme_blocked(self):
-        assert await _is_safe_url("ftp://example.com/file") is False
-
-    @pytest.mark.asyncio
-    async def test_file_scheme_blocked(self):
-        assert await _is_safe_url("file:///etc/passwd") is False
-
-    @pytest.mark.asyncio
-    async def test_dns_failure_returns_false(self):
-        with _mock_loop_getaddrinfo(side_effect=socket.gaierror("DNS lookup failed")):
-            assert await _is_safe_url("https://nonexistent.invalid/page") is False
-
-    @pytest.mark.asyncio
-    async def test_no_hostname_returns_false(self):
-        assert await _is_safe_url("https://") is False
-
-    @pytest.mark.asyncio
-    async def test_reserved_ip_blocked(self):
-        with _mock_loop_getaddrinfo(return_value=_make_private_addrinfo("10.0.0.1")):
-            assert await _is_safe_url("https://internal.example.com/api") is False
 
 
 # ---------------------------------------------------------------------------
@@ -186,12 +119,9 @@ class TestScoreEngagement:
 # Domain trust check
 # ---------------------------------------------------------------------------
 class TestDomainTrust:
-    """Domain trust is tested through the full validate_item flow."""
+    """Domain trust is tested through _score_item."""
 
-    @patch("src.validators.credibility.get_settings")
-    async def test_trusted_domain_gets_bonus(self, mock_settings):
-        mock_settings.return_value = _make_settings()
-        validator = CredibilityValidator()
+    def test_trusted_domain_gets_bonus(self):
         item = make_classified_item(
             url="https://openai.com/blog/gpt5",
             item=make_extracted_item(
@@ -200,15 +130,10 @@ class TestDomainTrust:
                 score=100,
             ),
         )
-        result = await validator._validate_item(item)
         # Source (rss=0.25) + domain trust (0.3) + engagement + tone
-        assert result.credibility_score is not None
-        assert result.credibility_score >= 0.5
+        assert _score(item) >= 0.5
 
-    @patch("src.validators.credibility.get_settings")
-    async def test_untrusted_domain_no_bonus(self, mock_settings):
-        mock_settings.return_value = _make_settings()
-        validator = CredibilityValidator()
+    def test_untrusted_domain_no_bonus(self):
         item = make_classified_item(
             url="https://random-blog.xyz/post",
             item=make_extracted_item(
@@ -217,20 +142,15 @@ class TestDomainTrust:
                 score=10,
             ),
         )
-        result = await validator._validate_item(item)
         # Source (reddit=0.1) + no domain trust + low engagement
-        assert result.credibility_score is not None
-        assert result.credibility_score < 0.4
+        assert _score(item) < 0.4
 
 
 # ---------------------------------------------------------------------------
 # Source credibility weights
 # ---------------------------------------------------------------------------
 class TestSourceCredibility:
-    @patch("src.validators.credibility.get_settings")
-    async def test_arxiv_highest_weight(self, mock_settings):
-        mock_settings.return_value = _make_settings()
-        validator = CredibilityValidator()
+    def test_arxiv_highest_weight(self):
         item = make_classified_item(
             url="https://arxiv.org/abs/2401.12345",
             item=make_extracted_item(
@@ -239,15 +159,10 @@ class TestSourceCredibility:
                 score=0,
             ),
         )
-        result = await validator._validate_item(item)
         # arxiv = 0.3 source + 0.3 trusted domain + engagement*0.2 + tone
-        assert result.credibility_score is not None
-        assert result.credibility_score >= 0.5
+        assert _score(item) >= 0.5
 
-    @patch("src.validators.credibility.get_settings")
-    async def test_rss_medium_weight(self, mock_settings):
-        mock_settings.return_value = _make_settings()
-        validator = CredibilityValidator()
+    def test_rss_medium_weight(self):
         item = make_classified_item(
             url="https://random-blog.xyz/feed",
             item=make_extracted_item(
@@ -256,15 +171,10 @@ class TestSourceCredibility:
                 score=0,
             ),
         )
-        result = await validator._validate_item(item)
         # rss = 0.25 source, no trusted domain, low engagement
-        assert result.credibility_score is not None
-        assert result.credibility_score >= 0.25
+        assert _score(item) >= 0.25
 
-    @patch("src.validators.credibility.get_settings")
-    async def test_reddit_lowest_weight(self, mock_settings):
-        mock_settings.return_value = _make_settings()
-        validator = CredibilityValidator()
+    def test_reddit_lowest_weight(self):
         item = make_classified_item(
             url="https://reddit.com/r/MachineLearning/post",
             item=make_extracted_item(
@@ -273,10 +183,8 @@ class TestSourceCredibility:
                 score=0,
             ),
         )
-        result = await validator._validate_item(item)
         # reddit = 0.1 source, no trusted domain, low engagement
-        assert result.credibility_score is not None
-        assert result.credibility_score < 0.3
+        assert _score(item) < 0.3
 
 
 # ---------------------------------------------------------------------------
@@ -379,64 +287,16 @@ class TestTokenize:
         assert "es" not in tokens
 
 
-class TestJaccardSimilarity:
-    def test_identical_texts(self):
-        text = "GPT-5 achieves breakthrough performance on benchmarks"
-        sim = _jaccard_similarity(text, text)
-        assert sim == 1.0
+class TestTokensSimilar:
+    def test_threshold_is_inclusive(self):
+        """13 shared tokens out of 20 is exactly the 0.65 threshold; 12 is below it."""
+        base = {str(n) for n in range(20)}
+        assert _tokens_similar({str(n) for n in range(13)}, base) is True
+        assert _tokens_similar({str(n) for n in range(12)}, base) is False
 
-    def test_completely_different_texts(self):
-        text_a = "quantum computing photonics silicon chip fabrication"
-        text_b = "pizza recipe tomato basil mozzarella oven"
-        sim = _jaccard_similarity(text_a, text_b)
-        assert sim < 0.1
-
-    def test_similar_texts_above_threshold(self):
-        text_a = "OpenAI releases GPT-5 with improved reasoning capabilities"
-        text_b = "OpenAI launches GPT-5 featuring enhanced reasoning abilities"
-        sim = _jaccard_similarity(text_a, text_b)
-        # These are very similar after stopword removal
-        assert sim >= 0.3  # Moderate similarity after stopword removal
-
-    def test_empty_text_returns_zero(self):
-        assert _jaccard_similarity("", "some text") == 0.0
-        assert _jaccard_similarity("some text", "") == 0.0
-        assert _jaccard_similarity("", "") == 0.0
-
-    def test_only_stopwords_returns_zero(self):
-        """Text consisting entirely of stopwords should return 0.0."""
-        assert _jaccard_similarity("the is a an", "the is a an") == 0.0
-
-
-class TestIsDuplicateOrSimilar:
-    def test_duplicate_detected(self):
-        item1 = make_classified_item(
-            title="OpenAI releases GPT-5 breakthrough",
-            text="The GPT-5 release from OpenAI represents a breakthrough",
-        )
-        item2 = make_classified_item(
-            title="OpenAI releases GPT-5 breakthrough",
-            text="The GPT-5 release from OpenAI represents a breakthrough",
-        )
-        assert _is_duplicate_or_similar(item2, [item1]) is True
-
-    def test_different_items_not_duplicate(self):
-        item1 = make_classified_item(
-            title="OpenAI releases GPT-5 breakthrough performance",
-            text="Performance benchmarks show remarkable improvements across tasks",
-        )
-        item2 = make_classified_item(
-            title="European Union passes comprehensive AI regulation bill",
-            text="Lawmakers voted to approve strict safety requirements for AI systems",
-        )
-        assert _is_duplicate_or_similar(item2, [item1]) is False
-
-    def test_empty_existing_list(self):
-        item = make_classified_item(
-            title="Some article about AI",
-            text="Content about AI developments",
-        )
-        assert _is_duplicate_or_similar(item, []) is False
+    def test_no_tokens_is_never_similar(self):
+        assert _tokens_similar(set(), set()) is False
+        assert _tokens_similar({"gpt"}, set()) is False
 
 
 # ---------------------------------------------------------------------------
@@ -705,64 +565,10 @@ class TestValidateMethod:
 
 
 # ---------------------------------------------------------------------------
-# Concurrent validation with Semaphore
-# ---------------------------------------------------------------------------
-class TestConcurrentValidation:
-    @patch("src.validators.credibility.get_settings")
-    async def test_concurrent_validation_runs_all(self, mock_settings):
-        mock_settings.return_value = _make_settings()
-        validator = CredibilityValidator()
-
-        items = [
-            make_classified_item(
-                title=f"Item {i} about research methodology",
-                url=f"https://example.com/article-{i}",
-                item=make_extracted_item(
-                    title=f"Item {i} about research methodology",
-                    url=f"https://example.com/article-{i}",
-                    source="rss",
-                    score=100,
-                ),
-            )
-            for i in range(10)
-        ]
-
-        results = await validator._validate_batch(items)
-        assert len(results) == 10
-
-    @patch("src.validators.credibility.get_settings")
-    async def test_batch_validates_all_items(self, mock_settings):
-        mock_settings.return_value = _make_settings()
-        validator = CredibilityValidator()
-
-        items = [
-            make_classified_item(
-                title=f"Article {i}",
-                url=f"https://example.com/article-{i}",
-                item=make_extracted_item(
-                    title=f"Article {i}",
-                    url=f"https://example.com/article-{i}",
-                    source="rss",
-                    score=50,
-                ),
-            )
-            for i in range(8)
-        ]
-
-        results = await validator._validate_batch(items)
-        assert len(results) == 8
-        for item in results:
-            assert item.credibility_score is not None
-
-
-# ---------------------------------------------------------------------------
 # Credibility score clamping
 # ---------------------------------------------------------------------------
 class TestScoreClamping:
-    @patch("src.validators.credibility.get_settings")
-    async def test_score_never_exceeds_1(self, mock_settings):
-        mock_settings.return_value = _make_settings()
-        validator = CredibilityValidator()
+    def test_score_never_exceeds_1(self):
         # Create item with everything maxed out
         item = make_classified_item(
             title="Research paper published findings evaluation methodology analysis",
@@ -774,14 +580,9 @@ class TestScoreClamping:
                 score=1000,
             ),
         )
-        result = await validator._validate_item(item)
-        assert result.credibility_score is not None
-        assert result.credibility_score <= 1.0
+        assert _score(item) <= 1.0
 
-    @patch("src.validators.credibility.get_settings")
-    async def test_score_never_below_0(self, mock_settings):
-        mock_settings.return_value = _make_settings()
-        validator = CredibilityValidator()
+    def test_score_never_below_0(self):
         # Create item with very suspicious tone
         item = make_classified_item(
             title="SHOCKING!!! You won't believe this miracle secret conspiracy!!!",
@@ -794,28 +595,12 @@ class TestScoreClamping:
                 score=0,
             ),
         )
-        result = await validator._validate_item(item)
-        assert result.credibility_score is not None
-        assert result.credibility_score >= 0.0
+        assert _score(item) >= 0.0
 
 
 # ---------------------------------------------------------------------------
 # Edge-case tests (M9 milestone)
 # ---------------------------------------------------------------------------
-class TestEdgeCasesIsSafeUrl:
-    """Edge cases for SSRF protection in _is_safe_url."""
-
-    async def test_ipv4_mapped_ipv6_blocked(self):
-        """IPv4-mapped IPv6 addresses (::ffff:127.0.0.1) must be blocked."""
-        ipv6_mapped = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::ffff:127.0.0.1", 0, 0, 0))]
-        with _mock_loop_getaddrinfo(return_value=ipv6_mapped):
-            assert await _is_safe_url("https://mapped.example.com") is False
-
-    async def test_empty_url_returns_false(self):
-        """Completely empty URL string must return False."""
-        assert await _is_safe_url("") is False
-
-
 class TestEdgeCasesTokenize:
     """Edge cases for _tokenize."""
 
@@ -833,17 +618,3 @@ class TestEdgeCasesTokenize:
         tokens = _tokenize("réseau neuronal 神经网络 transformer")
         assert "transformer" in tokens
         # 'r' and 'seau' may appear as fragments — the key assertion is 'transformer'
-
-
-class TestEdgeCasesJaccard:
-    """Edge cases for _jaccard_similarity."""
-
-    def test_both_only_stopwords_different_sets_returns_zero(self):
-        """Two texts with only stopwords (different sets) must return 0.0, no ZeroDivisionError."""
-        sim = _jaccard_similarity("the is a an", "and or but")
-        assert sim == 0.0
-
-    def test_one_word_overlap_between_zero_and_one(self):
-        """Partial overlap should give a Jaccard score strictly between 0 and 1."""
-        sim = _jaccard_similarity("quantum computing revolution", "quantum physics breakthrough")
-        assert 0.0 < sim < 1.0

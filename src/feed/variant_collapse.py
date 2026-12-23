@@ -53,33 +53,25 @@ def collapse_variants(items: list) -> list:
 
     Non-HuggingFace items pass through unchanged.
     """
-    non_hf: list = []
+    passthrough: list = []
     hf_groups: dict[str, list] = {}
 
     for item in items:
-        source = getattr(item, "source", None)
-        title = getattr(item, "title", "") or ""
-
-        if source != "huggingface":
-            non_hf.append(item)
-            continue
-
-        base_name = normalize_model_name(title)
+        base_name = None
+        if getattr(item, "source", None) == "huggingface":
+            base_name = normalize_model_name(getattr(item, "title", "") or "")
         if base_name is None:
-            non_hf.append(item)
-            continue
-
-        hf_groups.setdefault(base_name, []).append(item)
+            passthrough.append(item)
+        else:
+            hf_groups.setdefault(base_name, []).append(item)
 
     # Keep highest-score item per group
-    kept_hf = []
-    collapsed_count = 0
-    for _base_name, group in hf_groups.items():
-        best = max(group, key=lambda x: getattr(x, "score", 0) or 0)
-        kept_hf.append(best)
-        collapsed_count += len(group) - 1
+    kept_hf = [
+        max(group, key=lambda x: getattr(x, "score", 0) or 0) for group in hf_groups.values()
+    ]
 
+    collapsed_count = len(items) - len(passthrough) - len(kept_hf)
     if collapsed_count > 0:
         log.info("variants_collapsed", collapsed=collapsed_count, groups=len(hf_groups))
 
-    return non_hf + kept_hf
+    return passthrough + kept_hf

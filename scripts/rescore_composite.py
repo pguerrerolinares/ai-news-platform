@@ -30,26 +30,17 @@ from src.pipeline.composite_scorer import CompositeScorer
 
 
 def _newsitem_to_classified(item: NewsItem) -> ClassifiedItem:
-    """Reconstruct a ClassifiedItem from a NewsItem for scoring."""
-    ei = ExtractedItem(
-        title=item.title or "",
-        source=item.source or "",
-        url=item.url,
-        text=item.full_text,
-        author=item.author,
-        published_at=item.published_at,
-        score=item.score,
-        metadata=item.metadata_ or {},
-    )
+    """Rebuild the fields the scorer reads (source_created_at is not carried over)."""
     return ClassifiedItem(
-        item=ei,
+        item=ExtractedItem(
+            title=item.title,
+            source=item.source or "",
+            published_at=item.published_at,
+            score=item.score,
+            metadata=item.metadata_ or {},
+        ),
         topic=item.topic or "",
         relevance_score=item.relevance_score or 0.0,
-        dev_value_score=item.dev_value_score,
-        credibility_score=item.credibility_score,
-        summary=item.summary,
-        priority=item.priority or 3,
-        trending=item.trending or False,
     )
 
 
@@ -72,8 +63,7 @@ async def rescore(dry_run: bool = False, batch_size: int = 500) -> int:
             return 0
 
         # Process in batches
-        offset = 0
-        while offset < total:
+        while True:
             result = await session.execute(
                 select(NewsItem)
                 .where(NewsItem.composite_score.is_(None))

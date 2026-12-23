@@ -30,11 +30,8 @@ def item_similarity(a: object, b: object) -> float:
         score += 0.3
     if getattr(a, "topic", None) == getattr(b, "topic", None):
         score += 0.3
-    if (
-        getattr(a, "author", None)
-        and getattr(b, "author", None)
-        and getattr(a, "author", "") == getattr(b, "author", "")
-    ):
+    author = getattr(a, "author", None)
+    if author and author == getattr(b, "author", None):
         score += 0.2
     title_a = getattr(a, "title", "") or ""
     title_b = getattr(b, "title", "") or ""
@@ -62,25 +59,22 @@ def mmr_rank(
         return []
 
     remaining = list(candidates)
+    max_sims = [0.0] * len(remaining)  # similarity to the closest already-selected item
     selected: list = []
 
     for _ in range(min(limit, len(candidates))):
-        best_score = float("-inf")
-        best_idx = 0
-
-        for i, item in enumerate(remaining):
-            quality = getattr(item, "composite_score", 0.0) or 0.0
-
-            # Max similarity to any already-selected item
-            max_sim = max(item_similarity(item, s) for s in selected) if selected else 0.0
-
-            mmr_score = lambda_ * quality - (1 - lambda_) * max_sim
-
-            if mmr_score > best_score:
-                best_score = mmr_score
-                best_idx = i
-
-        selected.append(remaining.pop(best_idx))
+        scores = [
+            lambda_ * (getattr(item, "composite_score", 0.0) or 0.0) - (1 - lambda_) * max_sim
+            for item, max_sim in zip(remaining, max_sims, strict=True)
+        ]
+        best_idx = scores.index(max(scores))
+        winner = remaining.pop(best_idx)
+        max_sims.pop(best_idx)
+        selected.append(winner)
+        max_sims = [
+            max(max_sim, item_similarity(item, winner))
+            for item, max_sim in zip(remaining, max_sims, strict=True)
+        ]
 
     log.info("mmr_ranking_complete", candidates=len(candidates), selected=len(selected))
     return selected
