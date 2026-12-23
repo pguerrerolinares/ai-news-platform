@@ -151,7 +151,7 @@ A 2026-12-23:
 | Backend (Python) | ~9,800 LOC |
 | Frontend (TypeScript) | ~4,000 LOC |
 | Tests | ~19,800 LOC |
-| Tests passing | 1,300+ |
+| Tests passing | ~1,300 |
 | Coverage | 93% |
 | Design docs | ~150 |
 | Codigo humano | 0 lineas |

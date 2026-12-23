@@ -86,7 +86,6 @@ jobs:
     env: &test-env
       DATABASE_URL: postgresql+asyncpg://ainews:testpassword@localhost:5432/ainews_test
       DATABASE_URL_SYNC: postgresql://ainews:testpassword@localhost:5432/ainews_test
-      TESTING: "1"
     steps:
       - *checkout
       - *setup-python
