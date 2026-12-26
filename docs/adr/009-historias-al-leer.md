@@ -39,7 +39,7 @@ sigue mandando ADR-006.
 144 pares reales de la API pública, todos los vecinos a ≤ 0,35 y una muestra ponderada del resto,
 etiquetados a ciegas (sin ver la distancia) por dos modelos independientes: 98 para ajustar (6-26 dic,
 κ 0,96, 2 desacuerdos resueltos a mano) y 46 de validación de otras fechas (23 nov-6 dic, κ 1,00). Datos
-en `009-pairs/labelled-pairs.tsv`. La distancia se reconstruyó por bandas con `/similar` y
+en `009-historias/labelled-pairs.tsv`. La distancia se reconstruyó por bandas con `/similar` y
 `/api/stats/trend`, porque la API no la devuelve.
 
 | Regla (≤ 5 días) | Ajuste: P / R | Validación: P / R | Aciertos / aceptados |

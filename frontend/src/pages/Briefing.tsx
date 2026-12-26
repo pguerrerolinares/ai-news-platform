@@ -186,7 +186,7 @@ export default function BriefingPage() {
               <p className="text-sm text-muted-foreground">
                 {briefing.items.length} {briefing.items.length !== 1 ? 'stories' : 'story'}
                 {data?.totalCount != null &&
-                  ` from ${data.totalCount} item${data.totalCount !== 1 ? 's' : ''}`}
+                  ` · ${data.totalCount} item${data.totalCount !== 1 ? 's' : ''} on this date`}
               </p>
               {ungrouped > 0 && (
                 <p className="text-xs text-muted-foreground">

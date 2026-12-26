@@ -9,7 +9,7 @@ import pytest
 
 from src.feed.stories import WINDOW, is_same_story
 
-_PAIRS = Path(__file__).resolve().parents[2] / "docs/adr/009-pairs/labelled-pairs.tsv"
+_PAIRS = Path(__file__).resolve().parents[2] / "docs/adr/009-historias/labelled-pairs.tsv"
 
 
 @pytest.mark.parametrize("sample", ["fit", "holdout"])
