@@ -174,7 +174,7 @@ class CompositeScorer:
 
         The engagement score is stored once, at ingestion, so dividing it by the age at read
         time would sink every item within hours. With ``now=item.created_at`` this returns
-        what the pipeline computed.
+        what the pipeline computed, unless a later upsert raised the stored score.
         """
         return self._composite(
             source=getattr(item, "source", ""),

@@ -18,22 +18,25 @@ At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
 - Velocity = stored score / age **at capture** (`created_at`), in the pipeline, in the live rescore
   (`CompositeScorer.score_newsitem`) and in the rescore scripts. Recency still uses the current time.
 - `VELOCITY_THRESHOLD_HACKERNEWS=100` points/hour. Measured p95 at capture: 135, bootstrap 95% CI
-  85-159 (221 items, 2026-11-26 to 2026-12-26). 100 is a round value inside that interval.
+  84-147 (220 items, 2026-11-26 to 2026-12-26). 100 is a round value inside that interval.
 - The 1-hour age floor stays. It lowers the velocity of newly published items: without it the p95
-  goes from 135 to 177.
+  goes from 135 to 164.
 - `VELOCITY_THRESHOLD_REDDIT` follows Hacker News. Reddit is disabled, so there is nothing to measure.
 
 ## Not measured
 
 - Whether readers prefer the new order. The before/after lists are in the pull request.
-- Six of the 227 items were left out: their score is Hugging Face downloads, not Hacker News points.
+- Seven of the 227 items were left out: their score is Hugging Face downloads, not Hacker News points
+  (the upsert keeps the highest score per URL, whatever the source). At 100 points/hour those rows
+  rank first, so they have to be cleaned before rescoring.
 
 ## Consequences
 
 - Items from the leading lane are captured at 1-3 points, so they lose almost the whole velocity term.
 - Sources without engagement (RSS, arXiv) use other weights and gain places in the ranking.
-- Scores already stored do not change until `scripts/rescore_all.py` runs. It scores each item as of
-  its ingestion, so it can be repeated with the same result.
+- Scores already stored do not change until `scripts/rescore_all.py` runs, and until then
+  `/api/items/top` mixes both scales. The script scores each item as of its ingestion, so it can be
+  repeated with the same result.
 
 **What would invalidate this decision**: the p95 at capture over 30 days leaving the 50-200 range, or
 the pipeline starting to refresh the score of stored items.
