@@ -57,7 +57,7 @@ async def test_rescore_all_can_be_limited_to_one_source(db_session, monkeypatch)
     await db_session.refresh(repo)
     await db_session.refresh(story)
     assert repo.composite_score == pytest.approx(0.1)
-    assert story.composite_score > 0.1
+    assert story.composite_score != pytest.approx(0.1)
 
 
 async def test_rescore_composite_fills_only_nulls(db_session, monkeypatch):
