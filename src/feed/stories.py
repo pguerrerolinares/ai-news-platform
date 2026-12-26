@@ -21,7 +21,7 @@ from src.core.text_utils import title_similarity
 
 # Calibrated on hand-labelled production pairs for "same story" only (ADR-009). Not a
 # general relatedness cutoff: ADR-006 still applies to search and trends.
-_WINDOW = timedelta(days=3)
+WINDOW = timedelta(days=5)
 _MAX_DISTANCE = 0.30
 _CLOSE_DISTANCE = 0.275  # at or below this, titles need not look alike
 _MIN_TITLE_SIMILARITY = 0.40
@@ -137,7 +137,7 @@ async def _load_neighbours(
             other,
             and_(
                 other.id != lead.id,
-                other_date.between(lead_date - _WINDOW, lead_date + _WINDOW),
+                other_date.between(lead_date - WINDOW, lead_date + WINDOW),
             ),
         )
         .join(other_emb, and_(other_emb.item_id == other.id, other_emb.model == model))
