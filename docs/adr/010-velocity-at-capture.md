@@ -1,0 +1,39 @@
+# ADR-010: Engagement velocity is measured at capture
+
+**Date**: 2026-12-27
+**Status**: Accepted
+**Track**: B (medium risk: changes the ranking of `/api/items/top` and `/api/items/latest`)
+
+## Context
+
+`velocity_threshold_hackernews` was 0.15 points/hour and every Hacker News item reached the maximum
+velocity (#50). The value came from a p95 over stored items using their age at read time. The score
+is stored once, at ingestion, and does not grow, so that division shrinks towards zero as items age.
+At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
+
+`FeedBuilder` had the same mismatch: it rescored with the age at read time. The low threshold hid it.
+
+## Decision
+
+- Velocity = stored score / age **at capture** (`created_at`), in the pipeline, in the live rescore
+  (`CompositeScorer.score_newsitem`) and in the rescore scripts. Recency still uses the current time.
+- `VELOCITY_THRESHOLD_HACKERNEWS=100` points/hour. Measured p95 at capture: 135, bootstrap 95% CI
+  85-159 (221 items, 2026-11-26 to 2026-12-26). 100 is a round value inside that interval.
+- The 1-hour age floor stays. It lowers the velocity of newly published items: without it the p95
+  goes from 135 to 177.
+- `VELOCITY_THRESHOLD_REDDIT` follows Hacker News. Reddit is disabled, so there is nothing to measure.
+
+## Not measured
+
+- Whether readers prefer the new order. The before/after lists are in the pull request.
+- Six of the 227 items were left out: their score is Hugging Face downloads, not Hacker News points.
+
+## Consequences
+
+- Items from the leading lane are captured at 1-3 points, so they lose almost the whole velocity term.
+- Sources without engagement (RSS, arXiv) use other weights and gain places in the ranking.
+- Scores already stored do not change until `scripts/rescore_all.py` runs. It scores each item as of
+  its ingestion, so it can be repeated with the same result.
+
+**What would invalidate this decision**: the p95 at capture over 30 days leaving the 50-200 range, or
+the pipeline starting to refresh the score of stored items.

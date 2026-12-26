@@ -155,6 +155,15 @@ class TestCompositeScorer:
         )
         assert scorer.score(high_vel) > scorer.score(low_vel)
 
+    def test_hackernews_points_are_not_saturated(self):
+        """A 1-point story must not tie with a 60-point one (#50)."""
+        scorer = CompositeScorer()
+        now = datetime.now(UTC)
+        published = now - timedelta(hours=1)
+        one = self._make_item(source="hackernews", score=1, published_at=published)
+        sixty = self._make_item(source="hackernews", score=60, published_at=published)
+        assert scorer.score(sixty, now=now) - scorer.score(one, now=now) > 0.1
+
     def test_higher_relevance_boosts_score(self):
         """Higher relevance should produce higher composite score."""
         scorer = CompositeScorer()
@@ -252,6 +261,17 @@ class TestScoreNewsitem:
         fresh = self._make_newsitem(published_at=now - timedelta(hours=1))
         old = self._make_newsitem(published_at=now - timedelta(hours=40))
         assert scorer.score_newsitem(fresh, now=now) > scorer.score_newsitem(old, now=now)
+
+    def test_velocity_is_frozen_at_capture(self):
+        """The stored score is the one seen at capture, so ageing only costs recency."""
+        scorer = CompositeScorer()
+        published = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
+        captured = published + timedelta(hours=1)
+        item = self._make_newsitem(source="hackernews", score=100, published_at=published)
+        item.created_at = captured
+        at_capture = scorer.score_newsitem(item, now=captured)
+        a_day_later = scorer.score_newsitem(item, now=published + timedelta(hours=25))
+        assert at_capture - a_day_later == pytest.approx(0.20 * 24 / 48)
 
     def test_score_newsitem_none_relevance_treated_as_zero(self):
         scorer = CompositeScorer()

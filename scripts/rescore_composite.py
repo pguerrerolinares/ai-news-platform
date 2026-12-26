@@ -18,36 +18,16 @@ from pathlib import Path
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from datetime import UTC, datetime
-
 from sqlalchemy import func, select, update
 
-from src.classifiers.base import ClassifiedItem
 from src.core.database import get_async_session
 from src.core.models import NewsItem
-from src.extractors.base import ExtractedItem
 from src.pipeline.composite_scorer import CompositeScorer
-
-
-def _newsitem_to_classified(item: NewsItem) -> ClassifiedItem:
-    """Rebuild the fields the scorer reads (source_created_at is not carried over)."""
-    return ClassifiedItem(
-        item=ExtractedItem(
-            title=item.title,
-            source=item.source or "",
-            published_at=item.published_at,
-            score=item.score,
-            metadata=item.metadata_ or {},
-        ),
-        topic=item.topic or "",
-        relevance_score=item.relevance_score or 0.0,
-    )
 
 
 async def rescore(dry_run: bool = False, batch_size: int = 500) -> int:
     """Compute composite_score for all items where it's NULL."""
     scorer = CompositeScorer()
-    now = datetime.now(UTC)
     updated = 0
 
     async with get_async_session() as session:
@@ -77,8 +57,7 @@ async def rescore(dry_run: bool = False, batch_size: int = 500) -> int:
                 break
 
             for item in items:
-                ci = _newsitem_to_classified(item)
-                score = scorer.score(ci, now=now)
+                score = scorer.score_newsitem(item, now=item.created_at)
 
                 if not dry_run:
                     await session.execute(
@@ -94,8 +73,7 @@ async def rescore(dry_run: bool = False, batch_size: int = 500) -> int:
             if dry_run:
                 # In dry-run, show a sample
                 for item in items[:3]:
-                    ci = _newsitem_to_classified(item)
-                    score = scorer.score(ci, now=now)
+                    score = scorer.score_newsitem(item, now=item.created_at)
                     print(f"    {item.source:15s} | {score:.4f} | {item.title[:60]}")
                 break  # Only show first batch in dry-run
 

@@ -128,6 +128,7 @@ class CompositeScorer:
         source_created_at: datetime | None,
         metadata: dict | None,
         now: datetime | None,
+        captured_at: datetime | None = None,
     ) -> float:
         if now is None:
             now = datetime.now(UTC)
@@ -135,7 +136,9 @@ class CompositeScorer:
         relevance_norm = self._normalize_relevance(relevance)
         recency = self._compute_recency(published_at, now)
         topic_weight = TOPIC_WEIGHTS.get(topic, DEFAULT_TOPIC_WEIGHT)
-        velocity = compute_velocity(source, score, source_created_at, published_at, metadata, now)
+        velocity = compute_velocity(
+            source, score, source_created_at, published_at, metadata, captured_at or now
+        )
 
         if velocity is None:
             # No velocity: Arxiv, RSS
@@ -167,7 +170,12 @@ class CompositeScorer:
         )
 
     def score_newsitem(self, item: object, now: datetime | None = None) -> float:
-        """Rescore a persisted NewsItem with current time."""
+        """Rescore a persisted NewsItem: recency as of ``now``, velocity as of capture.
+
+        The engagement score is stored once, at ingestion, so dividing it by the age at read
+        time would sink every item within hours. With ``now=item.created_at`` this returns
+        what the pipeline computed.
+        """
         return self._composite(
             source=getattr(item, "source", ""),
             score=getattr(item, "score", None),
@@ -177,6 +185,7 @@ class CompositeScorer:
             source_created_at=getattr(item, "source_created_at", None),
             metadata=getattr(item, "metadata_", None),
             now=now,
+            captured_at=getattr(item, "created_at", None),
         )
 
     def score_batch(self, items: list[ClassifiedItem]) -> list[ClassifiedItem]:
