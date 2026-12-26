@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import html
 from datetime import UTC, datetime, timedelta
+from itertools import chain, zip_longest
 from urllib.parse import urlparse
 
 import feedparser
@@ -27,6 +28,16 @@ from src.extractors._common import parse_feed_date, record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
+
+# Whole-feed limit. httpx's timeout is per read, so a feed that drips bytes would
+# otherwise hold up every source that runs in the same tier.
+_FEED_TIMEOUT_SECONDS = 60
+
+
+def _newest_first(items: list[ExtractedItem]) -> list[ExtractedItem]:
+    return sorted(
+        items, key=lambda x: x.published_at or datetime.min.replace(tzinfo=UTC), reverse=True
+    )
 
 
 class RSSExtractor(BaseExtractor):
@@ -54,7 +65,6 @@ class RSSExtractor(BaseExtractor):
 
         cutoff = datetime.now(tz=UTC) - timedelta(hours=since_hours)
         seen_urls: set[str] = set()
-        items: list[ExtractedItem] = []
 
         with extractor_duration_seconds.labels(source=self.source_name).time():
             sem = asyncio.Semaphore(5)
@@ -62,12 +72,13 @@ class RSSExtractor(BaseExtractor):
             async def _fetch_one(feed_url: str) -> list[ExtractedItem]:
                 async with sem:
                     try:
-                        return await self._fetch_feed(client, feed_url, cutoff, seen_urls)
+                        async with asyncio.timeout(_FEED_TIMEOUT_SECONDS):
+                            return await self._fetch_feed(client, feed_url, cutoff, seen_urls)
                     except Exception as exc:
                         logger.warning(
                             "rss_fetch_failed",
                             feed_url=feed_url,
-                            error=str(exc),
+                            error=str(exc) or type(exc).__name__,
                         )
                         return []
 
@@ -80,11 +91,10 @@ class RSSExtractor(BaseExtractor):
                 headers={"User-Agent": "AI-News-Platform/1.0"},
             ) as client:
                 results = await asyncio.gather(*[_fetch_one(url) for url in feeds])
-                for result in results:
-                    items.extend(result)
 
-        items.sort(key=lambda x: x.published_at or datetime.min.replace(tzinfo=UTC), reverse=True)
-        items = items[:max_items]
+        # Feeds take turns to fill the cap, so a prolific one cannot crowd out the rest.
+        turns = zip_longest(*map(_newest_first, results))
+        items = _newest_first([i for i in chain.from_iterable(turns) if i is not None][:max_items])
 
         record_extraction(logger, self.source_name, items, feeds=len(feeds))
 

@@ -74,11 +74,18 @@ class Settings(BaseSettings):
     reddit_subreddits: str = "MachineLearning,LocalLLaMA,artificial"
     reddit_top_limit: int = 25
 
-    # RSS feeds
+    # RSS feeds. Leave out feeds that date posts at 00:00: the scheduler only looks back 3 h.
     rss_feeds: str = (
         "https://openai.com/blog/rss.xml,"
         "https://blog.google/technology/ai/rss/,"
         "https://huggingface.co/blog/feed.xml,"
+        "https://deepmind.google/blog/rss.xml,"
+        "https://research.google/blog/rss/,"
+        "https://mistral.ai/rss.xml,"
+        "https://simonwillison.net/atom/entries/,"
+        "https://www.latent.space/feed.xml,"
+        "https://www.interconnects.ai/feed,"
+        "https://magazine.sebastianraschka.com/feed,"
         "https://news.google.com/rss/search?q=artificial+intelligence&hl=en&gl=US&ceid=US:en,"
         "https://news.google.com/rss/search?q=LLM+generative+AI&hl=en&gl=US&ceid=US:en"
     )

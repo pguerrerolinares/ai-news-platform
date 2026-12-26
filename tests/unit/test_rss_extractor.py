@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -316,6 +317,52 @@ class TestExtract:
             result = await extractor.extract()
 
         assert len(result) == 3
+
+    @respx.mock
+    async def test_prolific_feed_does_not_crowd_out_the_rest(self):
+        """The cap is shared by turns: an older post from a quiet feed still gets in."""
+        busy = [_make_entry(f"Post {i}", f"https://openai.com/blog/{i}") for i in range(10)]
+        two_days_ago = (datetime.now(tz=UTC) - timedelta(hours=40)).strftime(
+            "%a, %d %b %Y %H:%M:%S +0000"
+        )
+        quiet = _make_entry("Quiet Post", "https://blog.google/ai/quiet", pub_date=two_days_ago)
+        respx.get(FEED_URL_OPENAI_PINNED).mock(
+            return_value=httpx.Response(200, text=_make_feed(busy)),
+        )
+        respx.get(FEED_URL_GOOGLE_PINNED).mock(
+            return_value=httpx.Response(200, text=_make_feed([quiet])),
+        )
+
+        settings = _mock_settings(
+            rss_feeds=f"{FEED_URL_OPENAI},{FEED_URL_GOOGLE}", max_items_per_source=3
+        )
+        with patch("src.extractors.rss.get_settings", return_value=settings):
+            result = await RSSExtractor().extract()
+
+        assert len(result) == 3
+        assert result[-1].title == "Quiet Post"
+
+    @respx.mock
+    async def test_stuck_feed_does_not_block_the_rest(self):
+        """A feed that never finishes is dropped after the whole-feed limit."""
+
+        async def _hang(_request: httpx.Request) -> httpx.Response:
+            await asyncio.sleep(30)
+            return httpx.Response(200)
+
+        respx.get(FEED_URL_OPENAI_PINNED).mock(side_effect=_hang)
+        respx.get(FEED_URL_GOOGLE_PINNED).mock(
+            return_value=httpx.Response(200, text=_make_feed([_make_entry("Alive")])),
+        )
+
+        settings = _mock_settings(rss_feeds=f"{FEED_URL_OPENAI},{FEED_URL_GOOGLE}")
+        with (
+            patch("src.extractors.rss.get_settings", return_value=settings),
+            patch("src.extractors.rss._FEED_TIMEOUT_SECONDS", 0.2),
+        ):
+            result = await asyncio.wait_for(RSSExtractor().extract(), timeout=5)
+
+        assert [item.title for item in result] == ["Alive"]
 
     @respx.mock
     async def test_multiple_feeds_fetched(self):
