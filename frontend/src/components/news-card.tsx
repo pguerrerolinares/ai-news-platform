@@ -1,6 +1,6 @@
 import { Badge } from '@/components/ui/badge'
 import { TOPIC_LABELS, safeUrl } from '@/lib/constants'
-import type { NewsItem } from '@/lib/types'
+import type { CoverageItem, NewsItem } from '@/lib/types'
 import { IconTrendingUp, IconWorldWww } from '@tabler/icons-react'
 import {
   SiYcombinator,
@@ -43,7 +43,36 @@ function extractDomain(url: string | null): string {
   }
 }
 
-export function NewsCard({ item }: { item: NewsItem }) {
+function Coverage({ items }: { items: CoverageItem[] }) {
+  return (
+    <details className="mt-2 text-sm">
+      <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+        {items.length} more on this story
+      </summary>
+      <ul className="mt-2 space-y-1.5 border-l border-border pl-3">
+        {items.map((item) => {
+          const href = safeUrl(item.url)
+          return (
+            <li key={item.id}>
+              {href ? (
+                <a href={href} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                  {item.title}
+                </a>
+              ) : (
+                item.title
+              )}
+              <span className="ml-1.5 text-xs text-muted-foreground">
+                {extractDomain(item.url) || item.source} · {timeAgo(item.published_at ?? item.created_at)}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </details>
+  )
+}
+
+export function NewsCard({ item, coverage }: { item: NewsItem; coverage?: CoverageItem[] | null }) {
   const href = safeUrl(item.url)
   const domain = extractDomain(item.url)
   const source = SOURCE_ICONS[item.source]
@@ -106,6 +135,8 @@ export function NewsCard({ item }: { item: NewsItem }) {
           </span>
         )}
       </div>
+
+      {coverage && coverage.length > 0 && <Coverage items={coverage} />}
     </article>
   )
 }

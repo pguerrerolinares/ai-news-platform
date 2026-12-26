@@ -15,12 +15,19 @@ from src.api.errors import APIError
 from src.api.item_detail import to_item_detail
 from src.api.pagination import fetch_page, filter_items, set_total_count_header
 from src.api.ratelimit import get_client_ip
-from src.api.schemas import CountResponse, ErrorWrapper, NewsItemDetailResponse, NewsItemResponse
+from src.api.schemas import (
+    CountResponse,
+    ErrorWrapper,
+    NewsItemDetailResponse,
+    NewsItemResponse,
+    StoryResponse,
+)
 from src.core.config import get_settings
 from src.core.database import get_session
 from src.core.models import ItemEmbedding, NewsItem
 from src.core.queries import effective_date, since_days
 from src.feed.feed_builder import FeedBuilder
+from src.feed.stories import fetch_stories
 
 router = APIRouter(prefix="/api/items", tags=["items"])
 limiter = Limiter(key_func=get_client_ip)
@@ -204,7 +211,7 @@ async def list_today_items(
 
 @router.get(
     "/top",
-    response_model=list[NewsItemResponse],
+    response_model=list[StoryResponse],
     responses={401: {"model": ErrorWrapper}},
 )
 @limiter.limit("30/minute")
@@ -212,30 +219,35 @@ async def list_top_items(
     request: Request,
     response: Response,
     days: int = Query(7, ge=1, le=3650, description="Look back N days"),
-    limit: int = Query(10, ge=1, le=50, description="Max items to return"),
-    offset: int = Query(0, ge=0, description="Offset for pagination"),
+    limit: int = Query(10, ge=1, le=50, description="Max stories to return"),
+    offset: int = Query(0, ge=0, le=200, description="Stories to skip"),
     topic: str | None = Query(None, description="Filter by topic"),
     source: str | None = Query(None, description="Filter by source"),
     session: AsyncSession = Depends(get_session),
     _user: UserClaims = Depends(require_auth_or_guest),
-) -> list[NewsItemResponse]:
-    """Top items by score in the last N days."""
+) -> list[StoryResponse]:
+    """Top stories by score in the last N days: each lead item with its coverage (ADR-009).
+
+    X-Total-Count counts matching items, not stories.
+    """
     query = (
         select(NewsItem)
         .options(*_DEFER_HEAVY_COLUMNS)
         .where((effective_date >= since_days(days)) & NewsItem.composite_score.isnot(None))
     )
     query = filter_items(query, topic=topic, source=source)
-    items = await fetch_page(
+    ids = query.with_only_columns(NewsItem.id).subquery()
+    total = (await session.execute(select(func.count()).select_from(ids))).scalar_one()
+    set_total_count_header(response, total)
+
+    stories = await fetch_stories(
         session,
-        response,
-        query,
-        NewsItem.composite_score.desc().nulls_last(),
+        query.order_by(NewsItem.composite_score.desc(), NewsItem.id),
         limit=limit,
         offset=offset,
     )
     set_cache_header(response)
-    return items
+    return [StoryResponse.from_story(story) for story in stories]
 
 
 @router.get(
