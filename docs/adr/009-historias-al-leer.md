@@ -75,7 +75,8 @@ arXiv 1809.00540; leídos solo en parte).
 ## Consequences
 
 - Quedan repeticiones: la regla junta cerca de la mitad de los pares que un lector juntaría.
-- Coste, con 20.000 items sintéticos y ventana de 3 a 7 días: 50-100 ms con `limit=10`, 260-530 ms con
-  `limit=50`. Sin medir en el VPS.
+- Coste en local con 17.000 items sintéticos (unos 95 al día): 80 ms con `limit=10`, 210 ms con 25, 380 ms
+  con 50, y 2,2 s en el peor caso admitido (`days=3650`, `offset=200`, `limit=50`). Crece con los items
+  por día. Sin medir en el VPS.
 - Si cambia el modelo de embeddings hay que recalibrar los cortes.
 - Rollback: `git revert` del merge; no hay datos que deshacer.

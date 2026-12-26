@@ -105,10 +105,14 @@ class TestTopStories:
     async def test_embedding_of_another_model_does_not_count(
         self, client, db_session, auth_headers
     ):
-        item = await _seed(db_session, "Old model", rank=0.9, axis=0, embedded=False)
+        await _seed(db_session, "Current model", rank=0.9, axis=0)
+        item = await _seed(db_session, "Other model", rank=0.8, axis=0, embedded=False)
         await seed_embedding(db_session, item, _vector(0), model="other-model")
 
-        assert _shape((await _top(client, auth_headers)).json()) == [("Old model", None)]
+        assert _shape((await _top(client, auth_headers)).json()) == [
+            ("Current model", []),
+            ("Other model", None),
+        ]
 
     async def test_repeats_do_not_eat_the_limit_and_pages_do_not_overlap(
         self, client, db_session, auth_headers
@@ -136,3 +140,10 @@ class TestBriefingStories:
 
         assert _shape(resp.json()["items"]) == [("Lead", ["Repeat"]), ("Pending", None)]
         assert resp.headers["X-Total-Count"] == "3"
+
+    async def test_absurd_offset_is_rejected(self, client, auth_headers):
+        url = f"/api/briefings/{NOW.date()}?offset={10**18}"
+
+        resp = await client.get(url, headers=auth_headers)
+
+        assert resp.status_code == 422

@@ -40,7 +40,7 @@ async def get_briefing(
     response: Response,
     briefing_date: date,
     limit: int = Query(100, ge=1, le=500, description="Max stories to return"),
-    offset: int = Query(0, ge=0, description="Stories to skip"),
+    offset: int = Query(0, ge=0, le=10_000, description="Stories to skip"),
     session: AsyncSession = Depends(get_session),
     _user: UserClaims = Depends(require_auth_or_guest),
 ) -> BriefingResponse:
