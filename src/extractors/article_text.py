@@ -8,7 +8,6 @@ every 15-30 minutes and would download the same articles again each time.
 from __future__ import annotations
 
 import asyncio
-from urllib.parse import urlparse
 
 import httpx
 
@@ -24,13 +23,14 @@ _MAX_HTML_BYTES = 2 * 1024 * 1024
 _TIMEOUT_SECONDS = 20.0  # whole article, redirects and parsing included
 _CONCURRENCY = 8
 _CACHE_SIZE = 256
+_HN_PREFIXES = ("https://news.ycombinator.com/", "http://news.ycombinator.com/")
 
 # URL -> article text, or None if it could not be read. The seen filter only knows stored
 # items: a story the LLM rejects comes back on every poll until it leaves the lookback window.
 _cache: dict[str, str | None] = {}
 
 
-def _readable_text(raw_html: str) -> str:
+def _readable_text(raw_html: str | bytes) -> str:
     """Return the main text of an HTML page (CPU-bound)."""
     # Lazy: readability is only installed with the [pipeline] extra.
     from readability import Document
@@ -48,7 +48,9 @@ async def _fetch_article(client: httpx.AsyncClient, url: str) -> str:
         content_type = response.headers.get("content-type", "")
         if "html" not in content_type:
             raise ValueError(f"not an HTML page: {content_type!r}")
-        text = await asyncio.to_thread(_readable_text, response.text)
+        # Without a charset in the header, readability finds it in the bytes (<meta>).
+        raw_html = response.text if response.charset_encoding else response.content
+        text = await asyncio.to_thread(_readable_text, raw_html)
 
     text = text.replace("\x00", "")[:MAX_ARTICLE_CHARS].strip()
     if len(text) < _MIN_ARTICLE_CHARS:
@@ -63,11 +65,8 @@ async def fetch_article_texts(items: list[ExtractedItem]) -> None:
     """
     pending: dict[str, list[ExtractedItem]] = {}
     for item in items:
-        if (
-            item.source == "hackernews"
-            and item.url
-            and urlparse(item.url).hostname != "news.ycombinator.com"
-        ):
+        # No URL parsing here: it raises on malformed URLs, and that must only cost one item.
+        if item.source == "hackernews" and item.url and not item.url.startswith(_HN_PREFIXES):
             pending.setdefault(item.url, []).append(item)
     if not pending:
         return
@@ -93,7 +92,8 @@ async def fetch_article_texts(items: list[ExtractedItem]) -> None:
                     logger.warning(
                         "article_fetch_failed", url=url, error=str(exc) or type(exc).__name__
                     )
-            _cache[url] = texts[url]
+            # An overlapping run may have read it already: do not replace text with a failure.
+            _cache[url] = texts[url] or _cache.get(url)
 
         await asyncio.gather(*[_fetch(url) for url in to_fetch])
 

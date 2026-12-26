@@ -70,7 +70,8 @@ flowchart LR
         DD[Dedup<br/>content + URL]
         SF[Seen Filter<br/>URL hash + title vs DB]
         VL[Pre-validation<br/>title + URL required]
-        CL[Classify<br/>keywords, LLM for ambiguous]
+        AT[Linked articles<br/>HN stories]
+        CL[Classify<br/>keyword pre-filter, then LLM]
         ED[Event Dedup<br/>fuzzy titles]
         VC[Variant Collapse<br/>HF models]
         CS[Composite Score<br/>velocity + relevance<br/>+ recency + topic]
@@ -85,7 +86,7 @@ flowchart LR
     end
 
     E1 & E1B & E3 & E4 & E5 & E6 & E4S & E7 --> DD
-    DD --> SF --> VL --> CL --> ED --> VC --> CS --> CR
+    DD --> SF --> VL --> AT --> CL --> ED --> VC --> CS --> CR
     CR --> DB --> BR --> EM --> RUN
 ```
 

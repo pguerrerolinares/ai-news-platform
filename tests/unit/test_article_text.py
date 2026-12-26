@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -71,6 +72,7 @@ async def test_other_sources_and_self_posts_are_not_fetched(item):
     [
         {"side_effect": httpx.ConnectError("boom")},
         {"side_effect": ValueError("Blocked private/reserved IP")},
+        {"side_effect": lambda *_a, **_k: asyncio.sleep(5)},
         {"return_value": _page(status=403)},
         {"return_value": _page(content_type="application/pdf")},
         {"return_value": _page(body="Enable JavaScript")},
@@ -78,10 +80,44 @@ async def test_other_sources_and_self_posts_are_not_fetched(item):
 )
 async def test_unusable_article_keeps_the_item_and_logs(outcome):
     item = _item(article_text="Show HN description")
-    with _patch_get(**outcome), patch.object(article_text, "logger") as logger:
+    with (
+        _patch_get(**outcome),
+        patch.object(article_text, "_TIMEOUT_SECONDS", 0.05),
+        patch.object(article_text, "logger") as logger,
+    ):
         await fetch_article_texts([item])
     assert item.article_text == "Show HN description"
     assert logger.warning.call_args.kwargs["url"] == item.url
+
+
+async def test_malformed_url_does_not_break_the_run():
+    bad = _item("http://[bad")
+    await fetch_article_texts([bad])
+    assert bad.article_text is None
+
+
+async def test_client_has_the_settings_safe_get_needs_against_ssrf():
+    with _patch_get(return_value=_page()) as get:
+        await fetch_article_texts([_item()])
+    client = get.call_args.args[0]
+    assert client.follow_redirects is False
+    assert client.trust_env is False
+
+
+async def test_charset_declared_only_in_meta_is_honoured():
+    body = "Новая языковая модель " * 20
+    html = f'<html><head><meta charset="windows-1251"></head><body><p>{body}</p></body></html>'
+    response = httpx.Response(
+        200,
+        headers={"content-type": "text/html"},
+        content=html.encode("windows-1251"),
+        request=httpx.Request("GET", "https://example.com/post"),
+    )
+    item = _item()
+    with _patch_get(return_value=response):
+        await fetch_article_texts([item])
+    assert item.article_text is not None
+    assert "Новая языковая модель" in item.article_text
 
 
 async def test_same_url_is_fetched_once_across_runs_even_when_it_failed():
