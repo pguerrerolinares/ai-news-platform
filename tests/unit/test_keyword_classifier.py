@@ -8,6 +8,7 @@ import pytest
 
 from src.classifiers.base import ClassifiedItem
 from src.classifiers.keyword import (
+    MAX_TEXT_CHARS,
     TOPIC_DEFINITIONS,
     KeywordClassifier,
     _calculate_priority,
@@ -159,16 +160,14 @@ class TestClassifyByKeywords:
         topic, score, _count = classify_by_keywords(item)
         assert score <= 1.0
 
-    def test_text_truncated_to_500_chars(self):
-        """Only first 500 chars of text should be used."""
-        # Keywords only in the part beyond 500 chars
-        padding = "x " * 300  # 600 chars of padding
+    def test_text_is_read_up_to_the_same_cap_as_the_llm(self):
+        """Keywords past MAX_TEXT_CHARS are not counted."""
+        padding = "x " * MAX_TEXT_CHARS
         item = make_extracted_item(
             title="General news article",
             text=padding + "GPT LLM transformer model benchmark MMLU SOTA",
         )
         topic, _, _count = classify_by_keywords(item)
-        # Title has no keywords and text keywords are beyond 500 chars cutoff
         assert topic is None
 
 
