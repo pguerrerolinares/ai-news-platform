@@ -33,6 +33,8 @@ At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
 ## Consequences
 
 - Items from the leading lane are captured at 1-3 points, so they lose almost the whole velocity term.
+- An item stored again later (its title was edited) keeps its first `created_at` and the highest score,
+  so the live rescore and the scripts overestimate its velocity. How often this happens is not measured.
 - Sources without engagement (RSS, arXiv) use other weights and gain places in the ranking.
 - Scores already stored do not change until `scripts/rescore_all.py --source hackernews` runs, and until then
   `/api/items/top` mixes both scales. The script scores each item as of its ingestion, so it can be
