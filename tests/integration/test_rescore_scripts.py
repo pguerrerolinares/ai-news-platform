@@ -49,6 +49,17 @@ async def test_rescore_all_uses_repo_age_at_capture(db_session, monkeypatch):
     assert item.composite_score == pytest.approx(0.457, abs=0.001)
 
 
+async def test_rescore_all_can_be_limited_to_one_source(db_session, monkeypatch):
+    repo = await seed_news_item(db_session, **REPO, composite_score=0.1)
+    story = await seed_news_item(db_session, source="hackernews", composite_score=0.1)
+    script = _load_script("rescore_all", db_session, monkeypatch)
+    assert await script.rescore_all(source="hackernews") == 1
+    await db_session.refresh(repo)
+    await db_session.refresh(story)
+    assert repo.composite_score == pytest.approx(0.1)
+    assert story.composite_score > 0.1
+
+
 async def test_rescore_composite_fills_only_nulls(db_session, monkeypatch):
     missing = await seed_news_item(db_session, **REPO)
     scored = await seed_news_item(db_session, **REPO, composite_score=0.1)

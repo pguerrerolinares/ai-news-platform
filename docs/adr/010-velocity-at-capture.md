@@ -8,7 +8,7 @@
 
 `velocity_threshold_hackernews` was 0.15 points/hour and every Hacker News item reached the maximum
 velocity (#50). The value came from a p95 over stored items using their age at read time. The score
-is stored once, at ingestion, and does not grow, so that division shrinks towards zero as items age.
+is stored at ingestion and not refreshed as votes arrive, so that division shrinks towards zero as items age.
 At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
 
 `FeedBuilder` had the same mismatch: it rescored with the age at read time. The low threshold hid it.
@@ -19,8 +19,8 @@ At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
   (`CompositeScorer.score_newsitem`) and in the rescore scripts. Recency still uses the current time.
 - `VELOCITY_THRESHOLD_HACKERNEWS=100` points/hour. Measured p95 at capture: 135, bootstrap 95% CI
   84-147 (220 items, 2026-11-26 to 2026-12-26). 100 is a round value inside that interval.
-- The 1-hour age floor stays. It lowers the velocity of newly published items: without it the p95
-  goes from 135 to 164.
+- The 1-hour age floor stays. It lowers the velocity of newly published items: with a
+  1-minute floor the p95 goes from 135 to 164.
 - `VELOCITY_THRESHOLD_REDDIT` follows Hacker News. Reddit is disabled, so there is nothing to measure.
 
 ## Not measured
@@ -34,7 +34,7 @@ At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
 
 - Items from the leading lane are captured at 1-3 points, so they lose almost the whole velocity term.
 - Sources without engagement (RSS, arXiv) use other weights and gain places in the ranking.
-- Scores already stored do not change until `scripts/rescore_all.py` runs, and until then
+- Scores already stored do not change until `scripts/rescore_all.py --source hackernews` runs, and until then
   `/api/items/top` mixes both scales. The script scores each item as of its ingestion, so it can be
   repeated with the same result.
 

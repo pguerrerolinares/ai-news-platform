@@ -1,10 +1,11 @@
-"""Re-score ALL items with current CompositeScorer thresholds.
+"""Re-score ALL items (or those of one source) with current CompositeScorer thresholds.
 
 Each item is scored as of its ingestion (created_at), like the pipeline did, so running it
-twice gives the same values.
+twice gives the same values. GitHub items stored without source_created_at come out inflated:
+use --source when only one source changed.
 
 Usage:
-    python scripts/rescore_all.py [--dry-run] [--batch-size 500]
+    python scripts/rescore_all.py [--dry-run] [--batch-size 500] [--source hackernews]
 """
 
 from __future__ import annotations
@@ -16,21 +17,25 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, text, true, update
 
 from src.core.database import get_async_session
 from src.core.models import NewsItem
 from src.pipeline.composite_scorer import CompositeScorer
 
 
-async def rescore_all(dry_run: bool = False, batch_size: int = 500) -> int:
+async def rescore_all(
+    dry_run: bool = False, batch_size: int = 500, source: str | None = None
+) -> int:
     scorer = CompositeScorer()
     thresholds = scorer._velocity_thresholds
     gh, hn, hf = thresholds["github"], thresholds["hackernews"], thresholds["huggingface"]
     print(f"Thresholds: gh={gh}, hn={hn}, hf={hf}")
 
+    selected = NewsItem.source == source if source else true()
+
     async with get_async_session() as session:
-        count_result = await session.execute(select(func.count(NewsItem.id)))
+        count_result = await session.execute(select(func.count(NewsItem.id)).where(selected))
         total = count_result.scalar_one()
         print(f"Re-scoring {total} items...")
 
@@ -39,6 +44,7 @@ async def rescore_all(dry_run: bool = False, batch_size: int = 500) -> int:
         while offset < total:
             result = await session.execute(
                 select(NewsItem)
+                .where(selected)
                 # id breaks ties: items stored in one transaction share created_at
                 .order_by(NewsItem.created_at, NewsItem.id)
                 .limit(batch_size)
@@ -94,8 +100,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Re-score ALL items with current thresholds")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--batch-size", type=int, default=500)
+    parser.add_argument("--source", help="Only items of this source, e.g. hackernews")
     args = parser.parse_args()
-    asyncio.run(rescore_all(dry_run=args.dry_run, batch_size=args.batch_size))
+    asyncio.run(rescore_all(dry_run=args.dry_run, batch_size=args.batch_size, source=args.source))
 
 
 if __name__ == "__main__":
