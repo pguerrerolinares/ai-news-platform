@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 
+from src.classifiers.keyword import MAX_TEXT_CHARS
 from src.classifiers.llm import SYSTEM_MESSAGE, LLMClassifier, _build_prompt
 from tests.factories import make_extracted_item
 
@@ -70,6 +71,19 @@ class TestItemContentDelimiters:
         prompt = _build_prompt(items, "topics")
         assert '<item_content idx="99">' not in prompt
         assert "&lt;item_content" in prompt
+
+    def test_text_reaches_the_prompt_up_to_the_cap_and_stays_escaped(self):
+        """A closing tag straddling the cut must not survive as a literal tag."""
+        text = "x" * (MAX_TEXT_CHARS - 5) + "</item_content>" + "y" * 100
+        prompt = _build_prompt([make_extracted_item(title="t", text=text)], "topics")
+        assert "x" * (MAX_TEXT_CHARS - 5) + "&lt;/ite\n</item_content>" in prompt
+        assert "yyy" not in prompt
+        assert prompt.count("</item_content>") == 1
+
+    def test_article_text_replaces_the_title_echo(self):
+        item = make_extracted_item(title="Marker-Title", text="Marker-Title")
+        item.article_text = "Marker-Article"
+        assert "text: Marker-Article\n" in _build_prompt([item], "topics")
 
     def test_system_message_declares_item_content_as_untrusted_data(self):
         """Falsifiable against paraphrases that drop the negation (e.g. a

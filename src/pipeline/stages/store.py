@@ -55,7 +55,7 @@ async def store_classified_items(session: AsyncSession, items: list[ClassifiedIt
             published_at=item.published_at,
             content_hash=item.content_hash,
             url_hash=item.url_hash,
-            full_text=item.text,
+            full_text=item.body,
             author=item.author,
             score=item.score,
             source_created_at=item.source_created_at,

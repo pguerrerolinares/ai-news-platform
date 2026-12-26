@@ -52,7 +52,6 @@ from src.pipeline.backfill.extractors import (
     RawItem,
     generate_month_ranges,
 )
-from src.pipeline.stages.classify import HIGH_CONFIDENCE_THRESHOLD
 
 # Outage window per ADR-003 / incident timeline.
 WINDOW_START = datetime(2026, 8, 22, 4, 40, tzinfo=UTC)
@@ -203,22 +202,14 @@ def filter_new(
     return new_items, already
 
 
-def keyword_buckets(items: list[ExtractedItem]) -> tuple[int, int, int]:
-    """Bucket items exactly like run_classification(): (auto_reject, to_llm, auto_accept)."""
-    auto_reject = to_llm = auto_accept = 0
-    for item in items:
-        _topic, _relevance, match_count = classify_by_keywords(item)
-        if match_count >= HIGH_CONFIDENCE_THRESHOLD:
-            auto_accept += 1
-        elif match_count >= 1:
-            to_llm += 1
-        else:
-            auto_reject += 1
-    return auto_reject, to_llm, auto_accept
+def keyword_buckets(items: list[ExtractedItem]) -> tuple[int, int]:
+    """Bucket items exactly like run_classification(): (auto_reject, to_llm)."""
+    to_llm = sum(classify_by_keywords(item)[2] >= 1 for item in items)
+    return len(items) - to_llm, to_llm
 
 
 def estimate_llm_cost_usd(to_llm_count: int) -> float:
-    """Estimate claude-haiku-5-5 cost for classifying `to_llm_count` ambiguous items."""
+    """Estimate claude-haiku-5-5 cost for classifying `to_llm_count` items."""
     input_tokens = to_llm_count * EST_INPUT_TOKENS_PER_ITEM
     output_tokens = to_llm_count * EST_OUTPUT_TOKENS_PER_ITEM
     return (

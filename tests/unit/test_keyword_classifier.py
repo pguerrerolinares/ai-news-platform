@@ -439,3 +439,15 @@ class TestKeywordEdgeCases:
             ]
             results = await classifier.classify(items)
             assert len(results) == 0
+
+
+async def test_fallback_logs_the_items_it_drops_below_min_relevance():
+    item = make_extracted_item(title="GPT LLM model benchmark", text=None)
+    with (
+        patch("src.classifiers.keyword.get_settings", return_value=_make_settings()),
+        patch("src.classifiers.keyword.logger") as logger,
+    ):
+        assert await KeywordClassifier().classify([item]) == []
+    logger.warning.assert_called_once_with(
+        "keyword_fallback_dropped_items", below_min_relevance=1, kept=0
+    )
