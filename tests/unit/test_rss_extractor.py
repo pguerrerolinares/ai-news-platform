@@ -365,6 +365,21 @@ class TestExtract:
         assert [item.title for item in result] == ["Alive"]
 
     @respx.mock
+    async def test_etag_is_not_kept_when_processing_fails(self):
+        """Otherwise the next poll gets a 304 and the dropped posts never come back."""
+        route = respx.get(FEED_URL_OPENAI_PINNED).mock(
+            return_value=httpx.Response(
+                200, text=_make_feed([_make_entry()]), headers={"etag": "v1"}
+            ),
+        )
+        extractor = RSSExtractor()
+        with patch("src.extractors.rss.get_settings", return_value=_mock_settings()):
+            with patch("src.extractors.rss.feedparser.parse", side_effect=TimeoutError):
+                assert await extractor.extract() == []
+            assert len(await extractor.extract()) == 1
+        assert "If-None-Match" not in route.calls.last.request.headers
+
+    @respx.mock
     async def test_multiple_feeds_fetched(self):
         """Each configured feed should be fetched."""
         entry_openai = _make_entry("OpenAI Post", "https://openai.com/blog/new")

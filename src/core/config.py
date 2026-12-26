@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     reddit_subreddits: str = "MachineLearning,LocalLLaMA,artificial"
     reddit_top_limit: int = 25
 
-    # RSS feeds. Leave out feeds that date posts at 00:00: the scheduler only looks back 3 h.
+    # RSS feeds. The scheduler looks back 3 h: posts dated at 00:00 are mostly missed (#52).
     rss_feeds: str = (
         "https://openai.com/blog/rss.xml,"
         "https://blog.google/technology/ai/rss/,"

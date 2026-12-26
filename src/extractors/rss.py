@@ -120,15 +120,6 @@ class RSSExtractor(BaseExtractor):
 
         resp.raise_for_status()
 
-        # Store conditional request headers for next fetch
-        new_cache: dict[str, str] = {}
-        if resp.headers.get("etag"):
-            new_cache["If-None-Match"] = resp.headers["etag"]
-        if resp.headers.get("last-modified"):
-            new_cache["If-Modified-Since"] = resp.headers["last-modified"]
-        if new_cache:
-            self._etag_cache[feed_url] = new_cache
-
         feed = await asyncio.to_thread(feedparser.parse, resp.text)
         source_name = self._get_source_name(feed, feed_url)
         items: list[ExtractedItem] = []
@@ -173,6 +164,16 @@ class RSSExtractor(BaseExtractor):
                     },
                 )
             )
+
+        # Store conditional request headers for next fetch. Last step on purpose: a feed
+        # that fails or times out before this must not answer 304 on the next poll.
+        new_cache: dict[str, str] = {}
+        if resp.headers.get("etag"):
+            new_cache["If-None-Match"] = resp.headers["etag"]
+        if resp.headers.get("last-modified"):
+            new_cache["If-Modified-Since"] = resp.headers["last-modified"]
+        if new_cache:
+            self._etag_cache[feed_url] = new_cache
 
         return items
 
