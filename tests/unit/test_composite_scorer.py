@@ -177,8 +177,11 @@ class TestCompositeScorer:
         rss = self._make_item(source="rss", score=0, published_at=now)
         assert scorer.score(official, now=now) == scorer.score(rss, now=now)
 
-    def test_hugging_face_link_in_the_leading_lane_still_needs_points(self):
-        """Anyone can publish on huggingface.co, so the domain does not vouch for the story."""
+    @pytest.mark.parametrize(
+        "domain", ["huggingface.co", "discuss.huggingface.co", "community.openai.com"]
+    )
+    def test_open_publishing_link_in_the_leading_lane_still_needs_points(self, domain):
+        """Anyone can publish there, so the domain does not vouch for the story."""
         scorer = CompositeScorer()
         now = datetime.now(UTC)
         plain = self._make_item(source="hackernews", score=1, published_at=now)
@@ -186,7 +189,7 @@ class TestCompositeScorer:
             source="hackernews",
             score=1,
             published_at=now,
-            metadata={"lane": "leading", "domain": "huggingface.co"},
+            metadata={"lane": "leading", "domain": domain},
         )
         assert scorer.score(upload, now=now) == scorer.score(plain, now=now)
 

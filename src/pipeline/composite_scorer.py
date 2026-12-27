@@ -25,8 +25,9 @@ DEFAULT_TOPIC_WEIGHT = 0.5
 # Sources that have no engagement data
 _NO_VELOCITY_SOURCES = frozenset({"arxiv", "rss"})
 
-# The Hacker News leading lane trusts the domain, but anyone can publish on these.
-_OPEN_PUBLISHING_DOMAINS = frozenset({"huggingface.co"})
+# The Hacker News leading lane trusts the domain, but anyone can publish on these
+# and on their subdomains.
+_OPEN_PUBLISHING_DOMAINS = ("huggingface.co", "community.openai.com")
 
 # Minimum age floor to avoid division by zero
 _MIN_AGE_HOURS = 1.0
@@ -35,9 +36,10 @@ _MIN_AGE_DAYS = _MIN_AGE_HOURS / 24.0
 
 def _is_official_announcement(metadata: dict) -> bool:
     """True for a Hacker News story caught at 0-1 points because its domain is official."""
-    return (
-        metadata.get("lane") == "leading" and metadata.get("domain") not in _OPEN_PUBLISHING_DOMAINS
-    )
+    if metadata.get("lane") != "leading":
+        return False
+    host = f".{metadata.get('domain', '')}"
+    return not any(host.endswith(f".{domain}") for domain in _OPEN_PUBLISHING_DOMAINS)
 
 
 def compute_velocity(

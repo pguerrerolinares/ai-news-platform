@@ -24,7 +24,7 @@ At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
 - Stories from the Hacker News leading lane (`metadata.lane == "leading"`) are scored like RSS and
   arXiv, without velocity. The lane catches them at 0-1 points because the domain is official, so
   their velocity at capture measures nothing.
-- `huggingface.co` is left out of that rule: anyone can publish there. In a sample of 400 items, 14 of
+- `huggingface.co` and `community.openai.com` are left out of that rule: anyone can publish there. In a sample of 400 items, 14 of
   the 29 leading-lane stories were Hugging Face links, mostly community uploads.
 - `VELOCITY_THRESHOLD_REDDIT` follows Hacker News. Reddit is disabled, so there is nothing to measure.
 
@@ -37,9 +37,11 @@ At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
 
 ## Consequences
 
-- A Hacker News story with 1 point from any other domain, or from `huggingface.co`, loses almost the
-  whole velocity term.
+- A Hacker News story with 1 point from any other domain, or from those two, loses almost the whole
+  velocity term. Its score is not refreshed, so it stays low even if it takes off later.
 - An official story that already had many points when the leading lane caught it gets nothing for them.
+- If the keyword lane stores or wins the story first, there is no lane marker and velocity applies. That
+  lane needs more than 10 points, so there is engagement to measure.
 - An item stored again later (its title was edited) keeps its first `created_at` and the highest score,
   so the live rescore and the scripts overestimate its velocity. How often this happens is not measured.
 - Sources without engagement (RSS, arXiv) use other weights and gain places in the ranking.
