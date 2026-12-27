@@ -148,6 +148,21 @@ class TestDomainFiltering:
         assert result == []
 
     @respx.mock
+    async def test_drops_backslash_url_that_opens_another_host(self):
+        """Browsers read the backslash as a slash and go to evil.example."""
+        hits = [
+            _make_hit("1", "Fake", "https://evil.example\\.openai.com/", 0),
+            _make_hit("2", "Real", "https://openai.com/index/launch", 0),
+        ]
+        respx.get(BASE_URL).mock(return_value=httpx.Response(200, json=_algolia_response(hits)))
+
+        settings = _mock_settings(hn_authoritative_domains="openai.com")
+        with patch("src.extractors.hackernews_leading.get_settings", return_value=settings):
+            result = await HackerNewsLeadingExtractor().extract()
+
+        assert [item.url for item in result] == ["https://openai.com/index/launch"]
+
+    @respx.mock
     async def test_mixed_batch_keeps_only_authoritative(self):
         """In a realistic firehose batch, only allowlisted-domain items survive."""
         hits = [
