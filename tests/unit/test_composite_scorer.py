@@ -164,6 +164,32 @@ class TestCompositeScorer:
         sixty = self._make_item(source="hackernews", score=60, published_at=published)
         assert scorer.score(sixty, now=now) - scorer.score(one, now=now) > 0.1
 
+    def test_official_announcement_scores_like_a_source_without_engagement(self):
+        """The leading lane catches launches at 0-1 points, which say nothing about them."""
+        scorer = CompositeScorer()
+        now = datetime.now(UTC)
+        official = self._make_item(
+            source="hackernews",
+            score=1,
+            published_at=now,
+            metadata={"lane": "leading", "domain": "openai.com"},
+        )
+        rss = self._make_item(source="rss", score=0, published_at=now)
+        assert scorer.score(official, now=now) == scorer.score(rss, now=now)
+
+    def test_hugging_face_link_in_the_leading_lane_still_needs_points(self):
+        """Anyone can publish on huggingface.co, so the domain does not vouch for the story."""
+        scorer = CompositeScorer()
+        now = datetime.now(UTC)
+        plain = self._make_item(source="hackernews", score=1, published_at=now)
+        upload = self._make_item(
+            source="hackernews",
+            score=1,
+            published_at=now,
+            metadata={"lane": "leading", "domain": "huggingface.co"},
+        )
+        assert scorer.score(upload, now=now) == scorer.score(plain, now=now)
+
     def test_higher_relevance_boosts_score(self):
         """Higher relevance should produce higher composite score."""
         scorer = CompositeScorer()

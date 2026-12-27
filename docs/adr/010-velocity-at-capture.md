@@ -21,6 +21,11 @@ At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
   84-147 (220 items, 2026-11-26 to 2026-12-26). 100 is a round value inside that interval.
 - The 1-hour age floor stays. It lowers the velocity of newly published items: with a
   1-minute floor the p95 goes from 135 to 164.
+- Stories from the Hacker News leading lane (`metadata.lane == "leading"`) are scored like RSS and
+  arXiv, without velocity. The lane catches them at 0-1 points because the domain is official, so
+  their velocity at capture measures nothing.
+- `huggingface.co` is left out of that rule: anyone can publish there. In a sample of 400 items, 14 of
+  the 29 leading-lane stories were Hugging Face links, mostly community uploads.
 - `VELOCITY_THRESHOLD_REDDIT` follows Hacker News. Reddit is disabled, so there is nothing to measure.
 
 ## Not measured
@@ -32,7 +37,9 @@ At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
 
 ## Consequences
 
-- Items from the leading lane are captured at 1-3 points, so they lose almost the whole velocity term.
+- A Hacker News story with 1 point from any other domain, or from `huggingface.co`, loses almost the
+  whole velocity term.
+- An official story that already had many points when the leading lane caught it gets nothing for them.
 - An item stored again later (its title was edited) keeps its first `created_at` and the highest score,
   so the live rescore and the scripts overestimate its velocity. How often this happens is not measured.
 - Sources without engagement (RSS, arXiv) use other weights and gain places in the ranking.

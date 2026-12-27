@@ -25,9 +25,19 @@ DEFAULT_TOPIC_WEIGHT = 0.5
 # Sources that have no engagement data
 _NO_VELOCITY_SOURCES = frozenset({"arxiv", "rss"})
 
+# The Hacker News leading lane trusts the domain, but anyone can publish on these.
+_OPEN_PUBLISHING_DOMAINS = frozenset({"huggingface.co"})
+
 # Minimum age floor to avoid division by zero
 _MIN_AGE_HOURS = 1.0
 _MIN_AGE_DAYS = _MIN_AGE_HOURS / 24.0
+
+
+def _is_official_announcement(metadata: dict) -> bool:
+    """True for a Hacker News story caught at 0-1 points because its domain is official."""
+    return (
+        metadata.get("lane") == "leading" and metadata.get("domain") not in _OPEN_PUBLISHING_DOMAINS
+    )
 
 
 def compute_velocity(
@@ -40,9 +50,12 @@ def compute_velocity(
 ) -> float | None:
     """Compute engagement velocity for a source.
 
-    Returns None for sources without engagement data (arxiv, rss).
+    Returns None when engagement says nothing about the item: arxiv, rss and official
+    announcements from the Hacker News leading lane.
     """
-    if source in _NO_VELOCITY_SOURCES:
+    metadata = metadata or {}
+
+    if source in _NO_VELOCITY_SOURCES or _is_official_announcement(metadata):
         return None
 
     if score is None or score <= 0:
@@ -50,8 +63,6 @@ def compute_velocity(
 
     if now is None:
         now = datetime.now(UTC)
-
-    metadata = metadata or {}
 
     if source in ("github", "github_search"):
         # Trending already reports stars per day. Its items are dated at capture, so
@@ -141,7 +152,7 @@ class CompositeScorer:
         )
 
         if velocity is None:
-            # No velocity: Arxiv, RSS
+            # No velocity: Arxiv, RSS, official announcements
             return (
                 self._nv_w_rel * relevance_norm
                 + self._nv_w_rec * recency
