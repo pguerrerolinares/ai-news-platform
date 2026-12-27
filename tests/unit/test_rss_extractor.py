@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -466,6 +467,27 @@ class TestExtract:
 
         assert len(result) == 1
         assert result[0].published_at is None
+
+    @respx.mock
+    async def test_published_date_does_not_depend_on_local_timezone(self, monkeypatch):
+        """feedparser dates are UTC, whatever zone the process runs in."""
+        published = (datetime.now(tz=UTC) - timedelta(hours=47)).replace(microsecond=0)
+        entry = _make_entry(pub_date=published.strftime("%a, %d %b %Y %H:%M:%S GMT"))
+        respx.get(FEED_URL_OPENAI_PINNED).mock(
+            return_value=httpx.Response(200, text=_make_feed([entry])),
+        )
+
+        try:
+            with monkeypatch.context() as env:
+                # UTC+9 all year: read as local time, the entry would fall out of the 48h window
+                env.setenv("TZ", "Asia/Tokyo")
+                time.tzset()
+                with patch("src.extractors.rss.get_settings", return_value=_mock_settings()):
+                    result = await RSSExtractor().extract()
+        finally:
+            time.tzset()  # the environment is restored by now
+
+        assert [item.published_at for item in result] == [published]
 
 
 class TestHelpers:

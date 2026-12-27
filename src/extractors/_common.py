@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from calendar import timegm
 from datetime import UTC, datetime
-from time import mktime
 from typing import TYPE_CHECKING, Any
 
 from src.core.metrics import items_extracted_total
@@ -28,7 +28,7 @@ def parse_feed_date(entry: Any) -> datetime | None:
         parsed = getattr(entry, field, None)
         if parsed:
             try:
-                return datetime.fromtimestamp(mktime(parsed), tz=UTC)
+                return datetime.fromtimestamp(timegm(parsed), tz=UTC)
             except (ValueError, OverflowError, OSError):
                 pass
     return None
