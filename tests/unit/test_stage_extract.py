@@ -4,12 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
-import httpx
-import pytest
-import respx
-
 from src.core.metrics import extractor_errors_total
-from src.extractors import load_extractor
 from src.extractors.base import ExtractedItem
 from src.pipeline.circuit_breaker import CircuitBreaker
 from src.pipeline.stages.extract import get_extractors, run_extraction
@@ -169,24 +164,3 @@ class TestRunExtractionCircuitBreaker:
         after = extractor_errors_total.labels(source="github")._value.get()
 
         assert after == before + 1
-
-    @pytest.mark.parametrize("source", ["github", "github_search", "huggingface"])
-    @pytest.mark.parametrize(
-        "outage",
-        [
-            {"side_effect": httpx.ConnectError("down")},
-            {"return_value": httpx.Response(500)},
-        ],
-        ids=["network-down", "http-500"],
-    )
-    @respx.mock
-    async def test_total_outage_reaches_metric_and_breaker(self, source, outage):
-        respx.route().mock(**outage)
-        breaker = CircuitBreaker(threshold=1, cooldown_seconds=60)
-        before = extractor_errors_total.labels(source=source)._value.get()
-
-        result = await run_extraction([load_extractor(source)()], 24, circuit_breaker=breaker)
-
-        assert result == []
-        assert extractor_errors_total.labels(source=source)._value.get() == before + 1
-        assert breaker.is_open(source) is True

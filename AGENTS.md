@@ -164,6 +164,7 @@ ai-news-platform/
 │       ├── components/               # layout, app-nav, news-card, filters, ui/ (shadcn)
 │       └── pages/                    # Admin, Briefing, Discover, FeedPage, Search, Timeline
 ├── tests/                            # unit, integration, security
+│                                      # unit/test_extractor_contract.py: every source in EXTRACTOR_REGISTRY against total failure, partial failure and empty answer; sources not there yet are strict xfails (#77)
 ├── scripts/                          # backup, health_check, pipeline_healthcheck, rescore_composite, rescore_all, bench_classifier,
 │                                      # backfill (historical), recover_outage (2026-09 outage), capture_admin_health (screenshot)
 └── docs/                             # architecture, ADRs, plans, runbooks, milestone-history
