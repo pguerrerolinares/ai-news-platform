@@ -15,9 +15,9 @@ import httpx
 
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import extractor_duration_seconds, extractor_errors_total
+from src.core.metrics import extractor_duration_seconds
 from src.core.text_utils import strip_html
-from src.extractors._common import record_extraction
+from src.extractors._common import raise_if_all_failed, record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -46,6 +46,7 @@ class HackerNewsExtractor(BaseExtractor):
         since_ts = int((datetime.now(tz=UTC) - timedelta(hours=since_hours)).timestamp())
         seen_ids: set[str] = set()
         items: list[ExtractedItem] = []
+        errors: list[Exception] = []
 
         with extractor_duration_seconds.labels(source=self.source_name).time():
             async with httpx.AsyncClient(
@@ -59,11 +60,14 @@ class HackerNewsExtractor(BaseExtractor):
                         )
                         items.extend(new_items)
                     except Exception as exc:
+                        errors.append(exc)
                         logger.warning(
                             "hn_search_failed",
                             query=query,
                             error=str(exc),
                         )
+
+        raise_if_all_failed(errors, len(queries), "HN searches")
 
         items.sort(key=lambda x: x.score or 0, reverse=True)
         items = items[:max_items]
@@ -71,9 +75,6 @@ class HackerNewsExtractor(BaseExtractor):
         record_extraction(
             logger, self.source_name, items, queries=len(queries), min_points=min_points
         )
-
-        if not items:
-            extractor_errors_total.labels(source=self.source_name).inc()
 
         return items
 
@@ -98,7 +99,7 @@ class HackerNewsExtractor(BaseExtractor):
         data = resp.json()
 
         items: list[ExtractedItem] = []
-        for hit in data.get("hits", []):
+        for hit in data["hits"]:
             story_id = hit.get("objectID", "")
             if story_id in seen_ids:
                 continue

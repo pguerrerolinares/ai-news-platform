@@ -118,7 +118,7 @@ ai-news-platform/
 │   │   ├── logging.py                # structlog + correlation IDs
 │   │   ├── metrics.py                # Prometheus counters + histograms
 │   │   └── ssrf.py                   # Shared SSRF protection (validate all resolved IPs, pin connection to validated IP)
-│   ├── extractors/                   # Lazy registry (__init__.py), _common.py (record_extraction, parse_feed_date) + 9 extractors (HN keyword, HN leading, arXiv, RSS, GitHub trending, GitHub search, HF, WebScraper[httpx+readability]; Reddit present but disabled)
+│   ├── extractors/                   # Lazy registry (__init__.py), _common.py (record_extraction, raise_if_all_failed, parse_feed, parse_feed_date) + 9 extractors (HN keyword, HN leading, arXiv, RSS, GitHub trending, GitHub search, HF, WebScraper[httpx+readability]; Reddit present but disabled)
 │   │   │                            # HN leading: HackerNewsLeadingExtractor — per-domain Algolia url query for authoritative AI domains (anthropic.com, openai.com, ...) caught at 0 points; emits source="hackernews", metadata.lane="leading"
 │   │   │                            # GitHub: id "github" = GitHubTrendingExtractor scrapes github.com/trending (HTML, no spoken_language_code: "en" returns old repos), filters AI repos by keyword; id "github_search" = GitHubExtractor (search API)
 │   │   │                            # HuggingFace: trending models (filtered: skips quantized re-uploads) + daily papers (with arXiv abstracts)
@@ -164,7 +164,7 @@ ai-news-platform/
 │       ├── components/               # layout, app-nav, news-card, filters, ui/ (shadcn)
 │       └── pages/                    # Admin, Briefing, Discover, FeedPage, Search, Timeline
 ├── tests/                            # unit, integration, security
-│                                      # unit/test_extractor_contract.py: every source in EXTRACTOR_REGISTRY against total failure, partial failure and empty answer; sources not there yet are strict xfails (#77)
+│                                      # unit/test_extractor_contract.py: every source in EXTRACTOR_REGISTRY against total failure, partial failure and empty answer; a source not there yet is a strict xfail (hackernews_leading, left undecided in #77)
 ├── scripts/                          # backup, health_check, pipeline_healthcheck, rescore_composite, rescore_all, bench_classifier,
 │                                      # backfill (historical), recover_outage (2026-09 outage), capture_admin_health (screenshot)
 └── docs/                             # architecture, ADRs, plans, runbooks, milestone-history

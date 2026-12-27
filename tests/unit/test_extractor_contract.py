@@ -43,38 +43,38 @@ EMPTY_ANSWERS: dict[str, httpx.Response] = {
 SINGLE_REQUEST = {"github"}
 
 TOTAL_FAILURE = [
-    pytest.param("arxiv", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
+    "arxiv",
     "github",
     "github_search",
-    pytest.param("hackernews", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
+    "hackernews",
     pytest.param("hackernews_leading", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
     "huggingface",
-    pytest.param("reddit", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
-    pytest.param("rss", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
-    pytest.param("webscraper", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
+    "reddit",
+    "rss",
+    "webscraper",
 ]
 
 EMPTY_ANSWER = [
-    pytest.param("arxiv", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
+    "arxiv",
     "github",
     "github_search",
-    pytest.param("hackernews", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
+    "hackernews",
     "hackernews_leading",
     "huggingface",
-    pytest.param("reddit", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
-    pytest.param("rss", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
+    "reddit",
+    "rss",
     "webscraper",
 ]
 
 PARTIAL_FAILURE = [
-    pytest.param("arxiv", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
+    "arxiv",
     "github_search",
-    pytest.param("hackernews", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
+    "hackernews",
     "hackernews_leading",
     "huggingface",
-    pytest.param("reddit", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
-    pytest.param("rss", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
-    pytest.param("webscraper", marks=pytest.mark.xfail(strict=True, reason=_DEBT)),
+    "reddit",
+    "rss",
+    "webscraper",
 ]
 
 OUTAGES = {
@@ -138,6 +138,29 @@ async def test_total_failure_counts_once_and_trips_the_breaker(source, outage):
         f"{source}: every request failed and the circuit breaker never heard of it. "
         "extract() returned a list; it must raise when all its requests fail."
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "answer"),
+    [
+        ("arxiv", httpx.Response(200, text="<html><body>Down for maintenance</body></html>")),
+        ("hackernews", httpx.Response(200, json={"message": "Internal error"})),
+        ("reddit", httpx.Response(200, json={"error": 500})),
+        ("rss", httpx.Response(200, text="<html><body>Down for maintenance</body></html>")),
+        ("webscraper", httpx.Response(200, text="")),
+    ],
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+@respx.mock
+async def test_a_200_without_the_expected_content_is_a_failed_request(source, answer):
+    """An error served with a 200 must not pass for a source with nothing new."""
+    respx.route().mock(return_value=answer)
+
+    items, errors, breaker = await _run(source)
+
+    assert items == []
+    assert errors == 1
+    assert breaker.is_open(source)
 
 
 @pytest.mark.parametrize("source", EMPTY_ANSWER)

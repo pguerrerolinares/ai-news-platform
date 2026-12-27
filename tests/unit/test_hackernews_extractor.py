@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import httpx
+import pytest
 import respx
 
 from src.extractors.base import ExtractedItem
@@ -204,8 +205,8 @@ class TestExtract:
         assert result == []
 
     @respx.mock
-    async def test_http_error_returns_empty_list(self):
-        """An HTTP 500 error should be handled gracefully, returning []."""
+    async def test_http_error_raises(self):
+        """An HTTP 500 on the only request is a total failure."""
         respx.get(BASE_URL).mock(
             return_value=httpx.Response(500, text="Internal Server Error"),
         )
@@ -213,21 +214,19 @@ class TestExtract:
         settings = _mock_settings()
         with patch("src.extractors.hackernews.get_settings", return_value=settings):
             extractor = HackerNewsExtractor()
-            result = await extractor.extract()
-
-        assert result == []
+            with pytest.raises(RuntimeError, match="All 1 HN searches failed"):
+                await extractor.extract()
 
     @respx.mock
-    async def test_network_error_returns_empty_list(self):
-        """A network-level exception should be caught, returning []."""
+    async def test_network_error_raises(self):
+        """A network error on the only request is a total failure."""
         respx.get(BASE_URL).mock(side_effect=httpx.ConnectError("Connection refused"))
 
         settings = _mock_settings()
         with patch("src.extractors.hackernews.get_settings", return_value=settings):
             extractor = HackerNewsExtractor()
-            result = await extractor.extract()
-
-        assert result == []
+            with pytest.raises(RuntimeError, match="All 1 HN searches failed"):
+                await extractor.extract()
 
     @respx.mock
     async def test_item_metadata_contains_expected_keys(self):
@@ -343,9 +342,8 @@ class TestEdgeCases:
         assert result[0].score == -5
 
     @respx.mock
-    async def test_unexpected_created_at_value(self):
-        """A non-numeric created_at_i raises TypeError, caught by extract()'s
-        broad except, so the entire query yields no items."""
+    async def test_unexpected_created_at_value_raises(self):
+        """A hit that cannot be parsed fails its whole query, here the only one."""
         hit = _make_hit("1", "Story", "https://x.com", points=100)
         hit["created_at_i"] = "not-a-timestamp"
         respx.get(BASE_URL).mock(
@@ -353,13 +351,11 @@ class TestEdgeCases:
         )
 
         settings = _mock_settings()
-        with patch("src.extractors.hackernews.get_settings", return_value=settings):
-            result = await HackerNewsExtractor().extract()
-
-        # TypeError from datetime.fromtimestamp("not-a-timestamp") is not caught
-        # in _search's inner try/except (ValueError, OSError), so it propagates
-        # to extract()'s broad except Exception which logs a warning and continues.
-        assert result == []
+        with (
+            patch("src.extractors.hackernews.get_settings", return_value=settings),
+            pytest.raises(RuntimeError, match="All 1 HN searches failed"),
+        ):
+            await HackerNewsExtractor().extract()
 
     @respx.mock
     async def test_hit_missing_object_id(self):
@@ -378,28 +374,30 @@ class TestEdgeCases:
         assert result[0].metadata["story_id"] == ""
 
     @respx.mock
-    async def test_timeout_returns_empty(self):
-        """A timeout exception returns empty list gracefully."""
+    async def test_timeout_raises(self):
+        """A timeout on the only request is a total failure."""
         respx.get(BASE_URL).mock(side_effect=httpx.TimeoutException("read timeout"))
 
         settings = _mock_settings()
-        with patch("src.extractors.hackernews.get_settings", return_value=settings):
-            result = await HackerNewsExtractor().extract()
-
-        assert result == []
+        with (
+            patch("src.extractors.hackernews.get_settings", return_value=settings),
+            pytest.raises(RuntimeError, match="All 1 HN searches failed"),
+        ):
+            await HackerNewsExtractor().extract()
 
     @respx.mock
-    async def test_json_decode_error_returns_empty(self):
-        """A non-JSON response body returns empty list."""
+    async def test_json_decode_error_raises(self):
+        """A non-JSON body on the only request is a total failure."""
         respx.get(BASE_URL).mock(
             return_value=httpx.Response(200, text="<html>Not JSON</html>"),
         )
 
         settings = _mock_settings()
-        with patch("src.extractors.hackernews.get_settings", return_value=settings):
-            result = await HackerNewsExtractor().extract()
-
-        assert result == []
+        with (
+            patch("src.extractors.hackernews.get_settings", return_value=settings),
+            pytest.raises(RuntimeError, match="All 1 HN searches failed"),
+        ):
+            await HackerNewsExtractor().extract()
 
 
 class TestSelfPostText:

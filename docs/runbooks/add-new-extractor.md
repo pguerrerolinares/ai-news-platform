@@ -52,7 +52,8 @@ class SourceNameExtractor(BaseExtractor):
 ```
 
 If the URLs come from outside (config or a feed), fetch them with `safe_get` from `src/core/ssrf.py`, not with
-`client.get`. RSS-like sources can use `parse_feed_date` from `_common.py`.
+`client.get`. RSS-like sources can use `parse_feed` and `parse_feed_date` from `_common.py`; a source that makes
+several requests collects their exceptions and calls `raise_if_all_failed`.
 
 ### 3. Add Config (if needed)
 Add settings to `src/core/config.py`; to `.env.example` only if the value has to be filled in (a key).
@@ -90,7 +91,8 @@ New extractors are **Track B** (medium risk). Push directly to main after CI pas
 ## Checklist
 - [ ] Implements `BaseExtractor` interface
 - [ ] Uses `httpx.AsyncClient` (not requests)
-- [ ] Handles errors gracefully (logs, doesn't crash pipeline)
+- [ ] Raises when every request fails, logs and goes on when only some do, and never touches
+      `extractor_errors_total` (`run_extraction` counts it): `tests/unit/test_extractor_contract.py`
 - [ ] Respects `max_items_per_source` limit
 - [ ] Has unit tests
 - [ ] AGENTS.md updated

@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import httpx
+import pytest
 import respx
 
 from src.extractors.base import ExtractedItem
@@ -256,8 +257,8 @@ class TestExtract:
         assert result == []
 
     @respx.mock
-    async def test_http_error_returns_empty_list(self):
-        """An HTTP 500 error should be handled gracefully, returning []."""
+    async def test_http_error_raises(self):
+        """An HTTP 500 on the only request is a total failure."""
         respx.get(f"{BASE_URL}/r/MachineLearning/top/.json").mock(
             return_value=httpx.Response(500, text="Internal Server Error"),
         )
@@ -265,13 +266,12 @@ class TestExtract:
         settings = _mock_settings()
         with patch("src.extractors.reddit.get_settings", return_value=settings):
             extractor = RedditExtractor()
-            result = await extractor.extract()
-
-        assert result == []
+            with pytest.raises(RuntimeError, match="All 1 subreddits failed"):
+                await extractor.extract()
 
     @respx.mock
-    async def test_network_error_returns_empty_list(self):
-        """A network-level exception should be caught, returning []."""
+    async def test_network_error_raises(self):
+        """A network error on the only request is a total failure."""
         respx.get(f"{BASE_URL}/r/MachineLearning/top/.json").mock(
             side_effect=httpx.ConnectError("Connection refused"),
         )
@@ -279,9 +279,8 @@ class TestExtract:
         settings = _mock_settings()
         with patch("src.extractors.reddit.get_settings", return_value=settings):
             extractor = RedditExtractor()
-            result = await extractor.extract()
-
-        assert result == []
+            with pytest.raises(RuntimeError, match="All 1 subreddits failed"):
+                await extractor.extract()
 
     @respx.mock
     async def test_item_metadata_contains_expected_keys(self):
@@ -391,17 +390,18 @@ class TestEdgeCases:
         assert result == []
 
     @respx.mock
-    async def test_subreddit_403_returns_empty(self):
-        """Private subreddit (403) is handled gracefully."""
+    async def test_subreddit_403_raises(self):
+        """A 403 on the only subreddit is a total failure."""
         respx.get(f"{BASE_URL}/r/MachineLearning/top/.json").mock(
             return_value=httpx.Response(403, text="Forbidden"),
         )
 
         settings = _mock_settings()
-        with patch("src.extractors.reddit.get_settings", return_value=settings):
-            result = await RedditExtractor().extract()
-
-        assert result == []
+        with (
+            patch("src.extractors.reddit.get_settings", return_value=settings),
+            pytest.raises(RuntimeError, match="All 1 subreddits failed"),
+        ):
+            await RedditExtractor().extract()
 
     @respx.mock
     async def test_post_missing_id_skipped(self):
@@ -420,30 +420,32 @@ class TestEdgeCases:
         assert result == []
 
     @respx.mock
-    async def test_timeout_returns_empty(self):
-        """Network timeout is handled gracefully."""
+    async def test_timeout_raises(self):
+        """A timeout on the only request is a total failure."""
         respx.get(f"{BASE_URL}/r/MachineLearning/top/.json").mock(
             side_effect=httpx.TimeoutException("read timeout"),
         )
 
         settings = _mock_settings()
-        with patch("src.extractors.reddit.get_settings", return_value=settings):
-            result = await RedditExtractor().extract()
-
-        assert result == []
+        with (
+            patch("src.extractors.reddit.get_settings", return_value=settings),
+            pytest.raises(RuntimeError, match="All 1 subreddits failed"),
+        ):
+            await RedditExtractor().extract()
 
     @respx.mock
-    async def test_missing_data_key_returns_empty(self):
-        """Response without 'data' key returns empty list."""
+    async def test_missing_data_key_raises(self):
+        """A 200 without the listing is a failed request, not an empty subreddit."""
         respx.get(f"{BASE_URL}/r/MachineLearning/top/.json").mock(
             return_value=httpx.Response(200, json={"kind": "Listing"}),
         )
 
         settings = _mock_settings()
-        with patch("src.extractors.reddit.get_settings", return_value=settings):
-            result = await RedditExtractor().extract()
-
-        assert result == []
+        with (
+            patch("src.extractors.reddit.get_settings", return_value=settings),
+            pytest.raises(RuntimeError, match="All 1 subreddits failed"),
+        ):
+            await RedditExtractor().extract()
 
     @respx.mock
     async def test_post_score_zero_included(self):
