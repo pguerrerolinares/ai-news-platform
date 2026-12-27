@@ -164,34 +164,67 @@ class TestCompositeScorer:
         sixty = self._make_item(source="hackernews", score=60, published_at=published)
         assert scorer.score(sixty, now=now) - scorer.score(one, now=now) > 0.1
 
-    def test_official_announcement_scores_like_a_source_without_engagement(self):
-        """The leading lane catches launches at 0-1 points, which say nothing about them."""
-        scorer = CompositeScorer()
-        now = datetime.now(UTC)
-        official = self._make_item(
-            source="hackernews",
-            score=1,
-            published_at=now,
-            metadata={"lane": "leading", "domain": "openai.com"},
-        )
-        rss = self._make_item(source="rss", score=0, published_at=now)
-        assert scorer.score(official, now=now) == scorer.score(rss, now=now)
+    def _story(self, url: str, points: int, now: datetime) -> ClassifiedItem:
+        story = self._make_item(source="hackernews", score=points, published_at=now)
+        story.item.url = url
+        return story
 
     @pytest.mark.parametrize(
-        "domain", ["huggingface.co", "discuss.huggingface.co", "community.openai.com"]
+        "url",
+        [
+            "https://openai.com/index/launch",
+            "https://www.anthropic.com/news/launch",
+            "https://DeploymentSafety.OpenAI.com:443/card.pdf",
+        ],
     )
-    def test_open_publishing_link_in_the_leading_lane_still_needs_points(self, domain):
-        """Anyone can publish there, so the domain does not vouch for the story."""
+    def test_official_story_with_few_points_scores_like_rss(self, url):
+        """The URL decides, whichever Hacker News lane stored the story."""
         scorer = CompositeScorer()
         now = datetime.now(UTC)
-        plain = self._make_item(source="hackernews", score=1, published_at=now)
-        upload = self._make_item(
-            source="hackernews",
-            score=1,
-            published_at=now,
-            metadata={"lane": "leading", "domain": domain},
-        )
-        assert scorer.score(upload, now=now) == scorer.score(plain, now=now)
+        rss = self._make_item(source="rss", score=0, published_at=now)
+        assert scorer.score(self._story(url, 13, now), now=now) == scorer.score(rss, now=now)
+
+    def test_official_story_keeps_the_points_that_help_it(self):
+        scorer = CompositeScorer()
+        now = datetime.now(UTC)
+        official = self._story("https://openai.com/index/launch", 400, now)
+        plain = self._story("https://example.com/launch", 400, now)
+        rss = self._make_item(source="rss", score=0, published_at=now)
+        assert scorer.score(official, now=now) == scorer.score(plain, now=now)
+        assert scorer.score(official, now=now) > scorer.score(rss, now=now)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://huggingface.co/someone/model",
+            "https://discuss.huggingface.co/t/1",
+            "https://community.openai.com/t/1",
+            "https://chat.openai.com/share/1",
+            "https://notopenai.com/index/launch",
+            "https://openai.com.evil.example/index/launch",
+            "https://openai.com@evil.example/index/launch",
+            # Browsers read the backslash as a slash and go to evil.example
+            "https://evil.example\\@openai.com/index/launch",
+            "https://evil.example\\.openai.com/index/launch",
+            "https://evil.example/?u=https://openai.com/",
+            "https://[broken/",
+            "",
+        ],
+    )
+    def test_story_from_any_other_url_needs_points(self, url):
+        """Lookalikes and sites where anyone can publish do not vouch for the story."""
+        scorer = CompositeScorer()
+        now = datetime.now(UTC)
+        plain = self._story("https://example.com", 1, now)
+        assert scorer.score(self._story(url, 1, now), now=now) == scorer.score(plain, now=now)
+
+    def test_official_domain_only_helps_hacker_news(self):
+        scorer = CompositeScorer()
+        now = datetime.now(UTC)
+        plain = self._make_item(source="reddit", score=1, published_at=now)
+        official = self._make_item(source="reddit", score=1, published_at=now)
+        official.item.url = "https://openai.com/index/launch"
+        assert scorer.score(official, now=now) == scorer.score(plain, now=now)
 
     def test_higher_relevance_boosts_score(self):
         """Higher relevance should produce higher composite score."""

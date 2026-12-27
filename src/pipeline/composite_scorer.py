@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, datetime
+from urllib.parse import urlparse
 
 from src.classifiers.base import ClassifiedItem
 from src.core.config import get_settings
@@ -25,21 +27,18 @@ DEFAULT_TOPIC_WEIGHT = 0.5
 # Sources that have no engagement data
 _NO_VELOCITY_SOURCES = frozenset({"arxiv", "rss"})
 
-# The Hacker News leading lane trusts the domain, but anyone can publish on these
-# and on their subdomains.
-_OPEN_PUBLISHING_DOMAINS = ("huggingface.co", "community.openai.com")
+# Listed in HN_AUTHORITATIVE_DOMAINS, but anyone can publish on these and on their
+# subdomains, so the domain does not vouch for a story.
+_OPEN_PUBLISHING_DOMAINS = ("huggingface.co", "community.openai.com", "chat.openai.com")
 
 # Minimum age floor to avoid division by zero
 _MIN_AGE_HOURS = 1.0
 _MIN_AGE_DAYS = _MIN_AGE_HOURS / 24.0
 
 
-def _is_official_announcement(metadata: dict) -> bool:
-    """True for a Hacker News story caught at 0-1 points because its domain is official."""
-    if metadata.get("lane") != "leading":
-        return False
-    host = f".{metadata.get('domain', '')}"
-    return not any(host.endswith(f".{domain}") for domain in _OPEN_PUBLISHING_DOMAINS)
+def _is_on(host: str, domains: Iterable[str]) -> bool:
+    """True if host is one of the domains or a subdomain of one."""
+    return any(f".{host}".endswith(f".{domain}") for domain in domains)
 
 
 def compute_velocity(
@@ -52,12 +51,11 @@ def compute_velocity(
 ) -> float | None:
     """Compute engagement velocity for a source.
 
-    Returns None when engagement says nothing about the item: arxiv, rss and official
-    announcements from the Hacker News leading lane.
+    Returns None for sources without engagement data (arxiv, rss).
     """
     metadata = metadata or {}
 
-    if source in _NO_VELOCITY_SOURCES or _is_official_announcement(metadata):
+    if source in _NO_VELOCITY_SOURCES:
         return None
 
     if score is None or score <= 0:
@@ -102,6 +100,7 @@ class CompositeScorer:
         self._nv_w_rec = settings.composite_no_velocity_w_recency
         self._nv_w_top = settings.composite_no_velocity_w_topic
         self._recency_window = settings.composite_recency_window_hours
+        self._official_domains = settings.hn_authoritative_domains_list
         self._velocity_thresholds = {
             "github": settings.velocity_threshold_github,
             "github_search": settings.velocity_threshold_github,
@@ -130,10 +129,22 @@ class CompositeScorer:
         age_hours = (now - published_at).total_seconds() / 3600
         return max(0.0, 1.0 - (age_hours / self._recency_window))
 
+    def _is_official_story(self, source: str, url: str) -> bool:
+        """True for a Hacker News story linking to an official domain, whatever its lane."""
+        # Browsers read "\\" as "/", urlparse does not: they would disagree on the host.
+        if source != "hackernews" or "\\" in url:
+            return False
+        try:
+            host = (urlparse(url).hostname or "").rstrip(".")
+        except ValueError:  # malformed URL: it names no domain
+            return False
+        return _is_on(host, self._official_domains) and not _is_on(host, _OPEN_PUBLISHING_DOMAINS)
+
     def _composite(
         self,
         *,
         source: str,
+        url: str,
         score: int | None,
         topic: str,
         relevance: float,
@@ -153,26 +164,31 @@ class CompositeScorer:
             source, score, source_created_at, published_at, metadata, captured_at or now
         )
 
+        without_velocity = (
+            self._nv_w_rel * relevance_norm
+            + self._nv_w_rec * recency
+            + self._nv_w_top * topic_weight
+        )
         if velocity is None:
-            # No velocity: Arxiv, RSS, official announcements
-            return (
-                self._nv_w_rel * relevance_norm
-                + self._nv_w_rec * recency
-                + self._nv_w_top * topic_weight
-            )
+            return without_velocity
 
-        return (
+        with_velocity = (
             self._w_vel * self._normalize_velocity(velocity, source, metadata)
             + self._w_rel * relevance_norm
             + self._w_rec * recency
             + self._w_top * topic_weight
         )
+        if self._is_official_story(source, url):
+            # The domain vouches for it: points can raise the score, never sink it.
+            return max(with_velocity, without_velocity)
+        return with_velocity
 
     def score(self, item: ClassifiedItem, now: datetime | None = None) -> float:
         """Compute composite score for a single classified item."""
         ei = item.item  # ExtractedItem
         return self._composite(
             source=ei.source,
+            url=ei.url,
             score=ei.score,
             topic=item.topic,
             relevance=item.relevance_score,
@@ -191,6 +207,7 @@ class CompositeScorer:
         """
         return self._composite(
             source=getattr(item, "source", ""),
+            url=getattr(item, "url", None) or "",
             score=getattr(item, "score", None),
             topic=getattr(item, "topic", None) or "",
             relevance=getattr(item, "relevance_score", None) or 0.0,

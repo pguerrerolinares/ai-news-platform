@@ -21,12 +21,22 @@ At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
   84-147 (220 items, 2026-11-26 to 2026-12-26). 100 is a round value inside that interval.
 - The 1-hour age floor stays. It lowers the velocity of newly published items: with a
   1-minute floor the p95 goes from 135 to 164.
-- Stories from the Hacker News leading lane (`metadata.lane == "leading"`) are scored like RSS and
-  arXiv, without velocity. The lane catches them at 0-1 points because the domain is official, so
-  their velocity at capture measures nothing.
-- `huggingface.co` and `community.openai.com` are left out of that rule: anyone can publish there. In a sample of 400 items, 14 of
-  the 29 leading-lane stories were Hugging Face links, mostly community uploads.
+- Hacker News stories whose URL is on an official domain (`HN_AUTHORITATIVE_DOMAINS`, the list the
+  leading lane uses, matched by exact host or subdomain) get the higher of two scores: with velocity,
+  and without it like RSS and arXiv. The domain vouches for them, so few points at capture must not
+  sink them, and many points can still raise them. The lane that stored the story does not matter.
+- `huggingface.co`, `community.openai.com` and `chat.openai.com` (shared chats) are left out of that
+  rule: anyone can publish there. In a sample of 400 items, 14 of the 29 leading-lane stories were
+  Hugging Face links, mostly community uploads.
 - `VELOCITY_THRESHOLD_REDDIT` follows Hacker News. Reddit is disabled, so there is nothing to measure.
+
+### Amended the same day
+
+The first version applied the rule only to rows with `metadata.lane == "leading"`, always without
+velocity. In production the keyword lane had stored official stories with 11-70 points, and they sank:
+"GPT-6.2 Cyber" (13 points) went from first in `/api/items/top` to out of the top 25. Always dropping
+velocity would fix that one, but it lowers official stories with many points: "GPT-6.3 Astra" (390
+points) would go from 0.936 to 0.904. Hence the higher of the two.
 
 ## Not measured
 
@@ -37,11 +47,14 @@ At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
 
 ## Consequences
 
-- A Hacker News story with 1 point from any other domain, or from those two, loses almost the whole
+- A Hacker News story with 1 point from any other domain, or from those three, loses almost the whole
   velocity term. Its score is not refreshed, so it stays low even if it takes off later.
-- An official story that already had many points when the leading lane caught it gets nothing for them.
-- If the keyword lane stores or wins the story first, there is no lane marker and velocity applies. That
-  lane needs more than 10 points, so there is engagement to measure.
+- The rule looks at the domain, not at the page. Pricing, help, status, documentation and customer
+  story pages on those domains get it too; the classifier decides whether they are news. Over 30 days
+  they were 11 of the 60 official stories. One reached the top 25, a model release in the DeepSeek
+  changelog.
+- Changing `HN_AUTHORITATIVE_DOMAINS` changes the scores too, so it needs a rescore of Hacker News.
+- Official domains missing from the list, such as `claude.com`, get no help.
 - An item stored again later (its title was edited) keeps its first `created_at` and the highest score,
   so the live rescore and the scripts overestimate its velocity. How often this happens is not measured.
 - Sources without engagement (RSS, arXiv) use other weights and gain places in the ranking.
