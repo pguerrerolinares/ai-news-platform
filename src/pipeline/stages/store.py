@@ -19,11 +19,9 @@ from src.rag.embeddings import EmbeddingService
 logger = get_logger(__name__)
 
 _BATCH_COMMIT_SIZE = 25
-# Arbitrary fixed key: one embedding batch at a time across all pipeline processes.
-# Must differ from _MIGRATION_LOCK_KEY in alembic/env.py.
-_EMBED_LOCK_KEY = 8_675_310
-# Other runs wait on our locks during the provider call, so a hung provider must not hold them
-# for as long as the SDK allows (10 min per attempt). A batch is at most 5 sequential requests.
+# The batch's rows stay locked during the provider call, and store_classified_items waits to
+# update them, so a hung provider must not hold them for as long as the SDK allows (10 min per
+# attempt). A batch is at most 5 sequential requests.
 _EMBED_TIMEOUT_SECONDS = 120
 _embed_service: EmbeddingService | None = None
 
@@ -222,10 +220,11 @@ async def embed_new_items_with_status(
     below (outer join + limit 500) already retries a failed batch on the
     next pipeline run; this function only adds the missing signal.
 
-    Concurrent calls take turns (#19): the second one waits for the first
-    to commit and then selects only what is still missing, so no text is
-    sent twice. It waits instead of skipping so that the items its own run
-    just stored don't stay without embedding until a later run.
+    Concurrent calls split the pending items (#19): each one locks the rows
+    it selects and skips the ones another run holds. Skipped items are
+    embedded by the run that holds them, or by a later run if that fails.
+    A text can still be sent twice if another run commits while this SELECT
+    is running; ON CONFLICT DO NOTHING drops the duplicate.
     """
     settings = get_settings()
 
@@ -233,9 +232,6 @@ async def embed_new_items_with_status(
         embed_service = _get_embed_service()
 
     model_name = settings.embedding_model
-
-    # Released by the commit/rollback that ends each path below.
-    await session.execute(select(func.pg_advisory_xact_lock(_EMBED_LOCK_KEY)))
 
     stmt = (
         select(NewsItem)
@@ -245,16 +241,15 @@ async def embed_new_items_with_status(
         )
         .where(ItemEmbedding.item_id.is_(None))
         .limit(500)
-        # FOR KEY SHARE is the lock the INSERT's foreign key check takes on
-        # each item. Taking it here, skipping rows another run is updating,
-        # means the INSERT never waits for store_classified_items (deadlock).
-        .with_for_update(read=True, key_share=True, skip_locked=True, of=NewsItem)
+        # FOR NO KEY UPDATE SKIP LOCKED: claims the rows against other runs
+        # and skips the ones store_classified_items is updating, so the
+        # INSERT's foreign key check never waits for it (deadlock).
+        .with_for_update(key_share=True, skip_locked=True, of=NewsItem)
     )
     result = await session.execute(stmt)
     items = list(result.scalars().all())
 
     if not items:
-        await session.commit()
         logger.info("embed_no_new_items")
         return 0, False
 

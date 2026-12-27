@@ -154,7 +154,7 @@ ai-news-platform/
 │   │       ├── classify.py           # Two-phase classification (keyword→LLM) + event dedup + variant collapse
 │   │       ├── score.py              # Composite scoring (velocity + relevance + recency + topic)
 │   │       ├── seen_filter.py        # Persistent dedup: URL hash + title similarity vs DB
-│   │       └── store.py              # DB upsert (url_hash GREATEST) + embedding generation (512-dim; concurrent runs take turns on an advisory lock)
+│   │       └── store.py              # DB upsert (url_hash GREATEST) + embedding generation (512-dim; concurrent runs split the pending items via SKIP LOCKED)
 │   ├── rag/                          # embeddings, retriever, chat (SSE streaming)
 │   └── mcp/                          # MCP server (ADR-006: search, get_item, find_similar, topic_trend, get_top; stateless streamable-http; GET /health, ADR-004) + async client + models (structured output)
 ├── frontend/                         # React 19 (Vite + Shadcn UI + Tailwind CSS 4)

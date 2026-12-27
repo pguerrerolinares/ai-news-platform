@@ -299,7 +299,7 @@ class TestEmbedNewItems:
 
         async def embed_batch(texts: list[str]) -> list[list[float]]:
             sent.extend(texts)
-            await asyncio.sleep(0.2)  # the other run gets here meanwhile, unless it waits
+            await asyncio.sleep(0.2)  # the other run selects meanwhile
             return [[0.5] * 512 for _ in texts]
 
         mock_embed = AsyncMock(spec=EmbeddingService)
@@ -318,7 +318,9 @@ class TestEmbedNewItems:
 
             results = await asyncio.gather(run(), run())
 
-            assert sorted(results) == [(0, False), (20, False)]
+            # How the items are split between the runs depends on timing.
+            assert sum(count for count, _ in results) == 20
+            assert not any(failed for _, failed in results)
             assert sorted(sent) == sorted(titles)
         finally:
             async with AsyncSession(integration_engine) as s:

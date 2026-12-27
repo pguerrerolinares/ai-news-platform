@@ -185,7 +185,7 @@ class TestEmbedNewItemsWithStatus:
         session.rollback.assert_called_once()
 
     async def test_hung_provider_fails_the_batch_and_releases_the_locks(self):
-        """#19: other runs wait on this one's locks while the provider answers."""
+        """#19: the batch's rows stay locked while the provider answers."""
 
         async def hang(_texts: list[str]) -> None:
             await asyncio.Event().wait()
