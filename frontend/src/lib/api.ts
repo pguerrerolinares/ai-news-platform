@@ -2,6 +2,16 @@ import { getAccessToken, storeGuestToken, clearTokens, isTokenExpired } from './
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
 
+export class ApiError extends Error {
+  /** `error.code` of the API envelope; undefined when the response did not carry one. */
+  readonly code: string | undefined
+
+  constructor(message: string, code?: string) {
+    super(message)
+    this.code = code
+  }
+}
+
 let inflightGuestToken: Promise<void> | null = null
 
 async function fetchGuestToken(): Promise<void> {
@@ -52,13 +62,15 @@ export async function apiGet<T>(
 
   if (!res.ok) {
     let message = `Error ${res.status}`
+    let code: string | undefined
     try {
       const body = await res.json()
       message = body.error?.message ?? message
+      code = body.error?.code
     } catch {
       // ignore parse errors
     }
-    throw new Error(message)
+    throw new ApiError(message, code)
   }
 
   const totalCount = res.headers.get('X-Total-Count')
