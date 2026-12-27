@@ -252,7 +252,21 @@ class TestFindSimilarTrendTop:
         fake_client.get_top.assert_awaited_once_with(
             days=7, topic=None, source=None, limit=10, forwarded_for=None
         )
-        assert out == {"days": 7, "topic": None, "source": None, "items": [SUMMARY]}
+        story = {**SUMMARY, "coverage": None}
+        assert out == {"days": 7, "topic": None, "source": None, "items": [story]}
+
+    async def test_get_top_keeps_empty_and_missing_coverage_apart(self, fake_client):
+        fake_client.get_top.return_value = [
+            {**API_ITEM, "coverage": [API_ITEM]},
+            {**API_ITEM, "coverage": []},
+            {**API_ITEM, "coverage": None},
+        ]
+
+        _, out = await mcp.call_tool("get_top", {})
+
+        covered = {k: SUMMARY[k] for k in ("id", "title", "source", "published_at", "url")}
+        stories = [{**SUMMARY, "coverage": c} for c in ([covered], [], None)]
+        assert out == {"days": 7, "topic": None, "source": None, "items": stories}
 
 
 class TestForwardedFor:

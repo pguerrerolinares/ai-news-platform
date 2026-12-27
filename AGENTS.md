@@ -138,6 +138,7 @@ ai-news-platform/
 │   ├── feed/                           # Feed algorithm (query-time ranking)
 │   │   ├── variant_collapse.py       # Dedup HF model variants (GGUF/GPTQ/AWQ/FP8/FP16/NVFP4/abliterated/censored + param size normalization)
 │   │   ├── mmr_ranker.py             # MMR diversification (quality vs source diversity)
+│   │   ├── stories.py                # Groups ranked items into stories (lead + coverage) for /top and briefings (ADR-009)
 │   │   └── feed_builder.py           # Orchestrator: candidates→collapse→MMR→paginate
 │   ├── pipeline/
 │   │   ├── pipeline.py               # Thin orchestrator: runs stages in sequence
@@ -197,10 +198,10 @@ ai-news-platform/
 | GET | /api/items/today | Guest/JWT | Today's items by effective date |
 | GET | /api/items/by-date/{date} | Guest/JWT | Items for specific date |
 | GET | /api/items/trending | Guest/JWT | Trending items |
-| GET | /api/items/top | Guest/JWT | Top items by composite_score (normalized across sources) |
+| GET | /api/items/top | Guest/JWT | Top stories by composite_score: each lead item + `coverage` (other items of the same story; `null` = no embedding yet, not compared). `limit`/`offset` count stories, `offset` ≤ 200 (ADR-009) |
 | GET | /api/items/{id} | Guest/JWT | Item detail: + `full_text` (untruncated), `discussion_url` (HN thread), `engagement {kind: points\|stars\|downloads\|upvotes, value}` or null (ADR-006) |
 | GET | /api/items/{id}/similar | Guest/JWT | Similar via pgvector cosine (404 `NOT_FOUND` if the item doesn't exist, 404 `EMBEDDING_NOT_FOUND` only if it exists but has no embedding yet) |
-| GET | /api/briefings/{date} | Guest/JWT | Daily briefing (resilient — synthesizes if no row) |
+| GET | /api/briefings/{date} | Guest/JWT | Daily briefing (resilient — synthesizes if no row); `items` are stories with `coverage`, as in `/top` |
 | GET | /api/briefings | Guest/JWT | Recent briefings |
 | GET | /api/search | Guest/JWT | Full-text search (FTS, sort_by; filters: topic, source, date_from, date_to; `q` ≤ 200 chars; `date_from > date_to` → 422) |
 | GET | /api/search/semantic | Guest/JWT | Semantic search, exact cosine scan (filters: topic, source, date_from, date_to; `q` ≤ 200 chars; `date_from > date_to` → 422; `recent_first=true` searches 30d first — web default, MCP passes false; 503 `EMBEDDING_UNAVAILABLE` if the embedding provider fails — never a silent empty list) |
@@ -213,7 +214,7 @@ ai-news-platform/
 | GET | /api/admin/freshness | Guest/JWT | Per-source freshness (last item, gap) |
 | GET | /api/admin/health | Guest/JWT | Health alerts derived from `pipeline_runs`, source freshness and config (rules in `src/pipeline/health_rules.py`); generic messages, no setting values leak |
 
-Pagination: all paginated endpoints return `X-Total-Count` header.
+Pagination: all paginated endpoints return `X-Total-Count` header (in `/api/items/top` and `/api/briefings/{date}` it counts items, not stories).
 Errors: `{"error": {"code": "UPPER_SNAKE_CASE", "message": "..."}}`.
 Auth: Guest token only (24h TTL, read-only). `Authorization: Bearer`.
 Guest tokens: `POST /api/auth/guest` → JWT with `role: "guest"`. Public endpoints use `require_auth_or_guest`. Chat requires `require_auth` (rejects guests, and nothing currently issues non-guest tokens).

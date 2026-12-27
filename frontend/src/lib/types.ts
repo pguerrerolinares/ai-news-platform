@@ -16,6 +16,16 @@ export interface NewsItem {
   score: number | null;
 }
 
+export type CoverageItem = Pick<
+  NewsItem,
+  'id' | 'title' | 'source' | 'topic' | 'url' | 'published_at' | 'created_at'
+>;
+
+/** `coverage`: other items about the same story; null when the lead has no embedding yet. */
+export interface Story extends NewsItem {
+  coverage: CoverageItem[] | null;
+}
+
 export interface StatsDateItem {
   date: string;
   count: number;
@@ -87,5 +97,5 @@ export interface Briefing {
   duration_seconds: number | null;
   sources_used: { sources: string[] } | null;
   generated_at: string | null;
-  items: NewsItem[];
+  items: Story[];
 }
