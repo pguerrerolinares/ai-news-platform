@@ -218,6 +218,27 @@ class TestCompositeScorer:
         plain = self._story("https://example.com", 1, now)
         assert scorer.score(self._story(url, 1, now), now=now) == scorer.score(plain, now=now)
 
+    @pytest.mark.parametrize(("url", "points"), [("https://openai.com/x", 1), ("https://a.b", 90)])
+    def test_old_page_gets_no_recency(self, url, points):
+        """An old page submitted to Hacker News today is not today's news (#61)."""
+        scorer = CompositeScorer()
+        now = datetime.now(UTC)
+        fresh = self._story(url, points, now)
+        old = self._story(url, points, now)
+        old.item.metadata = {"page_published_at": "2023-03-14T00:00:00+00:00"}
+        lost = scorer.score(fresh, now=now) - scorer.score(old, now=now)
+        assert lost == pytest.approx(0.30 if points == 1 else 0.20)
+
+    @pytest.mark.parametrize("days", [-2, 0, 1, 14])
+    def test_page_from_the_last_days_is_as_recent_as_its_submission(self, days):
+        """Dates often lack the time, and a launch may reach Hacker News days later."""
+        scorer = CompositeScorer()
+        now = datetime.now(UTC)
+        plain = self._story("https://openai.com/x", 1, now)
+        dated = self._story("https://openai.com/x", 1, now)
+        dated.item.metadata = {"page_published_at": (now - timedelta(days=days)).isoformat()}
+        assert scorer.score(dated, now=now) == scorer.score(plain, now=now)
+
     def test_official_domain_only_helps_hacker_news(self):
         scorer = CompositeScorer()
         now = datetime.now(UTC)

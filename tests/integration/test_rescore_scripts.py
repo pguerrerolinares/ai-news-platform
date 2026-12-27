@@ -66,9 +66,10 @@ async def test_rescore_all_can_be_limited_to_one_source(db_session, monkeypatch)
     assert story.composite_score != pytest.approx(0.1)
 
 
+@pytest.mark.parametrize("page_date", [None, "2023-03-14T00:00:00+00:00"])
 @pytest.mark.parametrize("script", ["rescore_all", "rescore_composite"])
 async def test_official_story_scores_the_same_in_the_pipeline_and_the_scripts(
-    db_session, monkeypatch, script
+    db_session, monkeypatch, script, page_date
 ):
     """The keyword lane stores no lane marker, so the URL has to be enough."""
     story = ClassifiedItem(
@@ -78,7 +79,8 @@ async def test_official_story_scores_the_same_in_the_pipeline_and_the_scripts(
             url="https://openai.com/index/launch",
             score=13,
             published_at=datetime.now(tz=UTC) - timedelta(minutes=5),
-            metadata={"search_query": "GPT"},
+            metadata={"search_query": "GPT"}
+            | ({"page_published_at": page_date} if page_date else {}),
         ),
         topic="models",
         relevance_score=0.9,
@@ -93,7 +95,8 @@ async def test_official_story_scores_the_same_in_the_pipeline_and_the_scripts(
     await (module.rescore_all if script == "rescore_all" else module.rescore)()
     await db_session.refresh(item)
     assert item.composite_score == pytest.approx(story.composite_score, abs=0.001)
-    assert item.composite_score > 0.7  # 0.55 with velocity
+    # 0.55 if only velocity counted; an old page loses the 0.30 of recency
+    assert (item.composite_score > 0.7) is (page_date is None)
 
 
 async def test_rescore_composite_fills_only_nulls(db_session, monkeypatch):
