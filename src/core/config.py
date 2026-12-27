@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     hn_search_queries: str = "AI,LLM,GPT,machine learning,neural network,deep learning"
     # Leading-indicator lane: authoritative AI domains caught from the HN firehose
     # at 0 points (the domain is the quality gate, not the points threshold).
+    # CompositeScorer also uses it, so a change here needs a rescore (ADR-010).
     hn_authoritative_domains: str = (
         "anthropic.com,openai.com,deepmind.google,ai.meta.com,mistral.ai,"
         "blog.google,huggingface.co,qwenlm.github.io,deepseek.com"

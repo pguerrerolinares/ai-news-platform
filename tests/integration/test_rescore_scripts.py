@@ -66,40 +66,34 @@ async def test_rescore_all_can_be_limited_to_one_source(db_session, monkeypatch)
     assert story.composite_score != pytest.approx(0.1)
 
 
-async def test_official_story_keeps_its_score_after_reingestion_and_rescore(
-    db_session, monkeypatch
+@pytest.mark.parametrize("script", ["rescore_all", "rescore_composite"])
+async def test_official_story_scores_the_same_in_the_pipeline_and_the_scripts(
+    db_session, monkeypatch, script
 ):
-    """The lane marker survives the upsert of the keyword lane, so every path agrees."""
-
-    def _classified(title: str, points: int, metadata: dict) -> ClassifiedItem:
-        return ClassifiedItem(
-            item=ExtractedItem(
-                title=title,
-                source="hackernews",
-                url="https://openai.com/index/launch",
-                score=points,
-                published_at=datetime.now(tz=UTC) - timedelta(minutes=5),
-                metadata=metadata,
-            ),
-            topic="models",
-            relevance_score=0.9,
-        )
-
-    first = _classified("Launch", 1, {"lane": "leading", "domain": "openai.com"})
-    scorer = CompositeScorer()
-    scorer.score_batch([first])
-    await store_classified_items(db_session, [first])
-    again = _classified("Launch (edited)", 60, {"search_query": "GPT"})
-    again.composite_score = 0.0
-    await store_classified_items(db_session, [again])
-
+    """The keyword lane stores no lane marker, so the URL has to be enough."""
+    story = ClassifiedItem(
+        item=ExtractedItem(
+            title="Launch",
+            source="hackernews",
+            url="https://openai.com/index/launch",
+            score=13,
+            published_at=datetime.now(tz=UTC) - timedelta(minutes=5),
+            metadata={"search_query": "GPT"},
+        ),
+        topic="models",
+        relevance_score=0.9,
+    )
+    CompositeScorer().score_batch([story])
+    await store_classified_items(db_session, [story])
     item = (await db_session.execute(select(NewsItem))).scalar_one()
+    item.composite_score = None
+    await db_session.flush()
+
+    module = _load_script(script, db_session, monkeypatch)
+    await (module.rescore_all if script == "rescore_all" else module.rescore)()
     await db_session.refresh(item)
-    assert item.score == 60
-    assert item.metadata_["lane"] == "leading"
-    await _load_script("rescore_all", db_session, monkeypatch).rescore_all()
-    await db_session.refresh(item)
-    assert item.composite_score == pytest.approx(first.composite_score, abs=0.001)
+    assert item.composite_score == pytest.approx(story.composite_score, abs=0.001)
+    assert item.composite_score > 0.7  # 0.55 with velocity
 
 
 async def test_rescore_composite_fills_only_nulls(db_session, monkeypatch):
