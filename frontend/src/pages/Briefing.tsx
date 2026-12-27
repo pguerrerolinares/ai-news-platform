@@ -38,6 +38,7 @@ export default function BriefingPage() {
     `/api/briefings/${dateStr}`,
   )
   const briefing = error ? undefined : data?.data
+  const ungrouped = briefing?.items.filter((item) => item.coverage === null).length ?? 0
   const notFound = error != null && /404|not found/i.test(error.message)
 
   const isToday = format(new Date(), 'yyyy-MM-dd') === dateStr
@@ -183,10 +184,17 @@ export default function BriefingPage() {
           ) : (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                {briefing.items.length} item{briefing.items.length !== 1 ? 's' : ''}
+                {briefing.items.length} {briefing.items.length !== 1 ? 'stories' : 'story'}
+                {data?.totalCount != null &&
+                  ` · ${data.totalCount} item${data.totalCount !== 1 ? 's' : ''} on this date`}
               </p>
+              {ungrouped > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {ungrouped} not compared with the rest yet: may repeat a story.
+                </p>
+              )}
               {briefing.items.map((item) => (
-                <NewsCard key={item.id} item={item} />
+                <NewsCard key={item.id} item={item} coverage={item.coverage} />
               ))}
             </div>
           )}

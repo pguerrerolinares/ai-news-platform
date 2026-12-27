@@ -15,6 +15,7 @@ import anthropic
 
 from src.classifiers.base import BaseClassifier, ClassifiedItem
 from src.classifiers.keyword import (
+    MAX_TEXT_CHARS,
     TOPIC_DEFINITIONS,
     KeywordClassifier,
     _calculate_priority,
@@ -141,7 +142,8 @@ def _build_prompt(batch: list[ExtractedItem], topics_info: str) -> str:
     items_lines: list[str] = []
     for i, item in enumerate(batch):
         title = _escape_item_content(item.title)
-        text_preview = _escape_item_content((item.text or "")[:200])
+        # Cut first, escape after: cutting an escaped text could split an entity.
+        text_preview = _escape_item_content((item.body or "")[:MAX_TEXT_CHARS])
         items_lines.append(
             f"\n[{i}] source: {item.source} | score: {item.score or 0}\n"
             f'<item_content idx="{i}">\n'

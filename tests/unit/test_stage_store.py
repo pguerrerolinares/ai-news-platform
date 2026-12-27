@@ -58,6 +58,19 @@ class TestUrlHashUpsert:
         assert "ON CONFLICT" in sql
         assert "DO UPDATE" in sql
 
+    async def test_full_text_is_the_linked_article_when_there_is_one(self):
+        from sqlalchemy.dialects.postgresql import dialect as pg_dialect
+
+        mock_session = AsyncMock()
+        mock_session.execute.return_value = MagicMock(rowcount=1)
+        item = _make_classified(title="Test", url="https://example.com/post")
+        item.item.article_text = "The whole article"
+
+        await store_classified_items(mock_session, [item])
+
+        stmt = mock_session.execute.call_args_list[0].args[0]
+        assert stmt.compile(dialect=pg_dialect()).params["full_text"] == "The whole article"
+
     async def test_item_without_url_uses_content_hash_conflict(self):
         """Items without URL use ON CONFLICT content_hash DO NOTHING."""
         mock_session = AsyncMock()

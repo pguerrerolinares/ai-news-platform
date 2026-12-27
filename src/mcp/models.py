@@ -103,8 +103,42 @@ class TrendResult(BaseModel):
     buckets: list[TrendBucketOut]
 
 
+class CoverageItem(BaseModel):
+    id: str
+    title: str
+    source: str
+    published_at: str | None = Field(None, description="YYYY-MM-DD")
+    url: str | None = None
+
+    @classmethod
+    def from_api(cls, data: dict[str, Any]) -> CoverageItem:
+        return cls(
+            id=str(data["id"]),
+            title=data["title"],
+            source=data["source"],
+            published_at=_day(data.get("published_at") or data.get("created_at")),
+            url=data.get("url"),
+        )
+
+
+class TopStory(ItemSummary):
+    coverage: list[CoverageItem] | None = Field(
+        None,
+        description="Other items about the same story. [] = none found; null = not computed "
+        "because this item has no embedding yet, so it may repeat another story in the list",
+    )
+
+    @classmethod
+    def from_api(cls, data: dict[str, Any]) -> TopStory:
+        coverage = data.get("coverage")
+        return cls(
+            **ItemSummary.from_api(data).model_dump(),
+            coverage=None if coverage is None else [CoverageItem.from_api(c) for c in coverage],
+        )
+
+
 class TopResult(BaseModel):
     days: int
     topic: str | None = None
     source: str | None = None
-    items: list[ItemSummary]
+    items: list[TopStory]

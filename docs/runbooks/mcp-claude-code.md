@@ -96,7 +96,7 @@ JWT (24h). It is cached in-process and refreshed once when the API answers 401.
 | `get_item`    | `item_id` — full record: untruncated `full_text`, `discussion_url`, `engagement`, `author`            |
 | `find_similar`| `item_id`, `limit≤20` — semantic neighbours of an item (widen from a good hit)                        |
 | `topic_trend` | `query`, `method=keyword\|semantic`, `granularity=week\|month`, `since?` — whether a topic is rising  |
-| `get_top`     | `days=7`, `topic?`, `source?`, `limit≤50` — best-ranked items (`composite_score`) in a window          |
+| `get_top`     | `days=7`, `topic?`, `source?`, `limit≤50` — best-ranked stories (`composite_score`) in a window, each with its `coverage` (ADR-009) |
 
 All 5 are read-only (`readOnlyHint=True`), return structured output, and reject invalid
 arguments with an actionable error instead of an empty list (e.g. an unknown `topic`, an

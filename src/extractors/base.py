@@ -22,6 +22,14 @@ class ExtractedItem:
     score: int | None = None
     source_created_at: datetime | None = None  # actual creation date on source platform
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Kept apart from ``text``: the credibility validator scores the tone of ``text`` and
+    # would drop HN stories because of words in the linked article.
+    article_text: str | None = None
+
+    @property
+    def body(self) -> str | None:
+        """Best text available to classify and store."""
+        return self.article_text or self.text
 
     @property
     def content_hash(self) -> str:

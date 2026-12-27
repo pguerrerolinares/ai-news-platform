@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from src.feed.stories import Story
+
 
 class NewsItemResponse(BaseModel):
     id: uuid.UUID
@@ -28,6 +30,38 @@ class NewsItemResponse(BaseModel):
     composite_score: float | None = None
 
     model_config = {"from_attributes": True}
+
+
+class CoverageItemResponse(BaseModel):
+    id: uuid.UUID
+    title: str
+    source: str
+    topic: str | None = None
+    url: str | None = None
+    published_at: datetime | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class StoryResponse(NewsItemResponse):
+    """An item leading a story, plus the other items about the same story."""
+
+    coverage: list[CoverageItemResponse] | None = Field(
+        None,
+        description="Other items about the same story. Empty: none found. Null: not computed, "
+        "the item has no embedding yet and may repeat another story.",
+    )
+
+    @classmethod
+    def from_story(cls, story: Story) -> StoryResponse:
+        coverage = story.coverage
+        return cls(
+            **NewsItemResponse.model_validate(story.lead).model_dump(),
+            coverage=None
+            if coverage is None
+            else [CoverageItemResponse.model_validate(item) for item in coverage],
+        )
 
 
 EngagementKind = Literal["points", "stars", "downloads", "upvotes"]
@@ -54,7 +88,7 @@ class BriefingResponse(BaseModel):
     duration_seconds: float | None = None
     sources_used: dict[str, list[str]] | None = None
     generated_at: datetime | None = None
-    items: list[NewsItemResponse] = []
+    items: list[StoryResponse] = []
 
     model_config = {"from_attributes": True}
 

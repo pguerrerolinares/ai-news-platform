@@ -41,7 +41,8 @@ flowchart TD
     Extract --> Dedup["Dedup"]
     Dedup --> SeenFilter["Seen Filter (DB: url_hash + title similarity)"]
     SeenFilter --> PreValidate["Pre-validation"]
-    PreValidate --> Classify["Two-Phase Classify (keyword pre-filter → LLM for ambiguous)"]
+    PreValidate --> Articles["Fetch linked articles (HN)"]
+    Articles --> Classify["Two-Phase Classify (no keywords → reject, rest → LLM)"]
     Classify --> EventDedup["Event Dedup (fuzzy title matching)"]
     EventDedup --> VariantCollapse["Variant Collapse"]
     VariantCollapse --> Score["Composite Score"]
@@ -122,6 +123,7 @@ ai-news-platform/
 │   │   │                            # GitHub: id "github" = GitHubTrendingExtractor scrapes github.com/trending (HTML, no spoken_language_code: "en" returns old repos), filters AI repos by keyword; id "github_search" = GitHubExtractor (search API)
 │   │   │                            # HuggingFace: trending models (filtered: skips quantized re-uploads) + daily papers (with arXiv abstracts)
 │   │   │                            # WebScraper: TechCrunch AI + Ars Technica AI (httpx + readability-lxml)
+│   │   │                            # article_text.py: not an extractor — fetch_article_texts() downloads the page each new HN story links to (safe_get + readability, in-process cache) into ExtractedItem.article_text; runs after the seen filter (ADR-008)
 │   ├── classifiers/                  # Two-phase (keyword pre-filter → LLM), fuzzy event dedup
 │   ├── validators/                   # CredibilityValidator
 │   ├── api/
@@ -136,6 +138,7 @@ ai-news-platform/
 │   ├── feed/                           # Feed algorithm (query-time ranking)
 │   │   ├── variant_collapse.py       # Dedup HF model variants (GGUF/GPTQ/AWQ/FP8/FP16/NVFP4/abliterated/censored + param size normalization)
 │   │   ├── mmr_ranker.py             # MMR diversification (quality vs source diversity)
+│   │   ├── stories.py                # Groups ranked items into stories (lead + coverage) for /top and briefings (ADR-009)
 │   │   └── feed_builder.py           # Orchestrator: candidates→collapse→MMR→paginate
 │   ├── pipeline/
 │   │   ├── pipeline.py               # Thin orchestrator: runs stages in sequence
@@ -195,10 +198,10 @@ ai-news-platform/
 | GET | /api/items/today | Guest/JWT | Today's items by effective date |
 | GET | /api/items/by-date/{date} | Guest/JWT | Items for specific date |
 | GET | /api/items/trending | Guest/JWT | Trending items |
-| GET | /api/items/top | Guest/JWT | Top items by composite_score (normalized across sources) |
+| GET | /api/items/top | Guest/JWT | Top stories by composite_score: each lead item + `coverage` (other items of the same story; `null` = no embedding yet, not compared). `limit`/`offset` count stories, `offset` ≤ 200 (ADR-009) |
 | GET | /api/items/{id} | Guest/JWT | Item detail: + `full_text` (untruncated), `discussion_url` (HN thread), `engagement {kind: points\|stars\|downloads\|upvotes, value}` or null (ADR-006) |
 | GET | /api/items/{id}/similar | Guest/JWT | Similar via pgvector cosine (404 `NOT_FOUND` if the item doesn't exist, 404 `EMBEDDING_NOT_FOUND` only if it exists but has no embedding yet) |
-| GET | /api/briefings/{date} | Guest/JWT | Daily briefing (resilient — synthesizes if no row) |
+| GET | /api/briefings/{date} | Guest/JWT | Daily briefing (resilient — synthesizes if no row); `items` are stories with `coverage`, as in `/top` |
 | GET | /api/briefings | Guest/JWT | Recent briefings |
 | GET | /api/search | Guest/JWT | Full-text search (FTS, sort_by; filters: topic, source, date_from, date_to; `q` ≤ 200 chars; `date_from > date_to` → 422) |
 | GET | /api/search/semantic | Guest/JWT | Semantic search, exact cosine scan (filters: topic, source, date_from, date_to; `q` ≤ 200 chars; `date_from > date_to` → 422; `recent_first=true` searches 30d first — web default, MCP passes false; 503 `EMBEDDING_UNAVAILABLE` if the embedding provider fails — never a silent empty list) |
@@ -211,7 +214,7 @@ ai-news-platform/
 | GET | /api/admin/freshness | Guest/JWT | Per-source freshness (last item, gap) |
 | GET | /api/admin/health | Guest/JWT | Health alerts derived from `pipeline_runs`, source freshness and config (rules in `src/pipeline/health_rules.py`); generic messages, no setting values leak |
 
-Pagination: all paginated endpoints return `X-Total-Count` header.
+Pagination: all paginated endpoints return `X-Total-Count` header (in `/api/items/top` and `/api/briefings/{date}` it counts items, not stories).
 Errors: `{"error": {"code": "UPPER_SNAKE_CASE", "message": "..."}}`.
 Auth: Guest token only (24h TTL, read-only). `Authorization: Bearer`.
 Guest tokens: `POST /api/auth/guest` → JWT with `role: "guest"`. Public endpoints use `require_auth_or_guest`. Chat requires `require_auth` (rejects guests, and nothing currently issues non-guest tokens).
@@ -228,7 +231,7 @@ Embeddings: similarity search (`/api/items/{id}/similar` and `Retriever.retrieve
 
 All config via env vars. `src/core/config.py` is the full list with defaults; `.env.example` has only what must be filled in.
 
-Key defaults: `ANTHROPIC_MODEL=claude-haiku-5-5`, `ANTHROPIC_EFFORT=low`, `MIN_RELEVANCE_SCORE=0.8` (see ADR-007 and ADR-003; 4xx/no-credit/spend-cap LLM errors fail the run, only transient errors fall back to keywords once the SDK retries are exhausted; a missing `ANTHROPIC_API_KEY` means keyword-only classification; an unusable LLM response — refusal, empty, truncated, or not a JSON array — also falls back to keywords for that batch, logging `llm_response_not_parseable` and incrementing `ainews_llm_parse_failures_total`; per-item title/text are wrapped in `<item_content idx="N">` delimiters with `<`/`>` escaped, and the system prompt states that content is untrusted data, never instructions — see #15; `scripts/bench_classifier.py --dataset <labels.jsonl> [--dry-run]` measures the ADR-003 metrics (recall/FP/cost) via `LLMClassifier._classify_batch`, the same accept/reject decision production uses), `EMBEDDING_MODEL=text-embedding-3-small`, `ENABLED_SOURCES=hackernews,hackernews_leading,arxiv,rss,github,github_search,huggingface,webscraper` (Reddit disabled), `/api/stats/trend?method=semantic max_distance=0.40` (request param, not a server setting — no global threshold, see ADR-006)
+Key defaults: `ANTHROPIC_MODEL=claude-haiku-5-5`, `ANTHROPIC_EFFORT=low`, `MIN_RELEVANCE_SCORE=0.8` (see ADR-007 and ADR-003; 4xx/no-credit/spend-cap LLM errors fail the run, only transient errors fall back to keywords once the SDK retries are exhausted; a missing `ANTHROPIC_API_KEY` means keyword-only classification; an unusable LLM response — refusal, empty, truncated, or not a JSON array — also falls back to keywords for that batch, logging `llm_response_not_parseable` and incrementing `ainews_llm_parse_failures_total`; per-item title and up to 2,000 chars of text are wrapped in `<item_content idx="N">` delimiters with `<`/`>` escaped, and the system prompt states that content is untrusted data, never instructions — see #15; `scripts/bench_classifier.py --dataset <labels.jsonl> [--dry-run]` measures the ADR-003 metrics (recall/FP/cost) via `LLMClassifier._classify_batch`, the same accept/reject decision production uses), `EMBEDDING_MODEL=text-embedding-3-small`, `ENABLED_SOURCES=hackernews,hackernews_leading,arxiv,rss,github,github_search,huggingface,webscraper` (Reddit disabled), `/api/stats/trend?method=semantic max_distance=0.40` (request param, not a server setting — no global threshold, see ADR-006)
 Feed algorithm: `FEED_MMR_LAMBDA=0.7` (0=diverse, 1=quality), `FEED_CANDIDATE_MULTIPLIER=5` (pool size = limit × N)
 Composite scoring weights: `COMPOSITE_W_VELOCITY=0.35`, `COMPOSITE_W_RELEVANCE=0.30`, `COMPOSITE_W_RECENCY=0.20`, `COMPOSITE_W_TOPIC=0.15`
 Velocity thresholds (p95-calibrated; velocity uses the item age at capture, also in the live rescore): `VELOCITY_THRESHOLD_GITHUB=1000.0` (stars/day; `github` uses the page's `stars_today`, `github_search` uses total stars / repo age), `VELOCITY_THRESHOLD_HACKERNEWS=100.0` (points/hour, measured at capture; leading-lane stories outside huggingface.co are scored without velocity, like RSS: ADR-010), `VELOCITY_THRESHOLD_HUGGINGFACE=1000000.0` (downloads)

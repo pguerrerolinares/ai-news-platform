@@ -9,7 +9,7 @@ vectoriales, y las sirve a traves de una API REST + frontend React.
 ## Que hace
 
 - **Extraccion automatica** de HackerNews, HackerNews Leading, arXiv, Reddit, RSS, GitHub Trending, GitHub Search, HuggingFace y sitios web configurables
-- **Clasificacion inteligente** — two-phase: keyword pre-filter (>=3 matches auto-accept, 0 reject) + LLM para ambiguos. Fuzzy event dedup entre sources
+- **Clasificacion inteligente** — two-phase: keyword pre-filter (0 matches reject) + LLM para el resto, con el texto del articulo enlazado en las stories de HN. Fuzzy event dedup entre sources
 - **Feed con ranking** — composite scoring (velocidad + relevancia + recencia), variant collapse para modelos HF duplicados, diversificacion MMR
 - **Busqueda full-text** (PostgreSQL tsvector) + **busqueda semantica** (pgvector 512-dim cosine similarity)
 - **Chat RAG** — preguntas sobre las noticias con respuestas via SSE streaming (solo API, no accesible desde la web)
@@ -88,7 +88,7 @@ ai-news-platform/
 La plataforma expone un servidor [MCP](https://modelcontextprotocol.io) publico en
 `https://pguerrero.me/ai-news/mcp` con 5 tools de solo lectura pensadas para descubrimiento
 (ADR-006): `search` (semantica o keyword, con filtros), `get_item` (texto completo y engagement),
-`find_similar`, `topic_trend` (¿sube un tema?) y `get_top` (mejor ranking en una ventana).
+`find_similar`, `topic_trend` (¿sube un tema?) y `get_top` (mejores historias en una ventana).
 Salida estructurada; no requiere autenticacion ni instalacion.
 
 > URL migrada de `/mcp` a `/ai-news/mcp` (ver `docs/MIGRATION-ai-news-path.md`); reapunta la config de tu cliente si usabas la anterior.

@@ -71,7 +71,7 @@ async def run(args: argparse.Namespace) -> None:
     all_new: list[ExtractedItem] = []
     print(
         f"\n{'source':<15}{'extracted':>10}{'existing':>10}{'similar':>9}{'new':>8}"
-        f"{'reject':>8}{'to_llm':>8}{'auto_acc':>9}"
+        f"{'reject':>8}{'to_llm':>8}"
     )
     total_to_llm = 0
     for source, items in per_source_extracted.items():
@@ -81,16 +81,16 @@ async def run(args: argparse.Namespace) -> None:
         valid_items = [
             i for i in new_items if not validate_extracted_item({"title": i.title, "url": i.url})
         ]
-        auto_reject, to_llm, auto_accept = recovery.keyword_buckets(valid_items)
+        auto_reject, to_llm = recovery.keyword_buckets(valid_items)
         total_to_llm += to_llm
         print(
             f"{source:<15}{len(items):>10}{already:>10}{similar:>9}{len(valid_items):>8}"
-            f"{auto_reject:>8}{to_llm:>8}{auto_accept:>9}"
+            f"{auto_reject:>8}{to_llm:>8}"
         )
         all_new.extend(valid_items)
 
     est_cost = recovery.estimate_llm_cost_usd(total_to_llm)
-    print(f"\nTotal items to send to LLM (ambiguous, 1-2 keyword matches): {total_to_llm}")
+    print(f"\nTotal items to send to LLM (at least 1 keyword match): {total_to_llm}")
     print(
         f"Estimated LLM cost (claude-haiku-5-5, ${INPUT_PRICE_PER_M}/"
         f"${OUTPUT_PRICE_PER_M} per 1M in/out tokens): ${est_cost:.4f} "

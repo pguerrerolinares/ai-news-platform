@@ -16,6 +16,7 @@ import httpx
 from src.core.config import get_settings
 from src.core.logging import get_logger
 from src.core.metrics import extractor_duration_seconds, extractor_errors_total
+from src.core.text_utils import strip_html
 from src.extractors._common import record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
@@ -120,6 +121,9 @@ class HackerNewsExtractor(BaseExtractor):
                     author=hit.get("author", "unknown"),
                     published_at=created_at,
                     score=hit.get("points", 0),
+                    # Ask HN / Show HN body; HTML with <p> as separator, never closed.
+                    article_text=strip_html((hit.get("story_text") or "").replace("<p>", " "))
+                    or None,
                     metadata={
                         "num_comments": hit.get("num_comments", 0),
                         "story_id": story_id,

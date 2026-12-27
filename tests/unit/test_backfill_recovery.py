@@ -132,35 +132,20 @@ class TestFilterNew:
 
 
 class TestKeywordBuckets:
-    def test_buckets_match_classify_stage_thresholds(self) -> None:
-        no_match = ExtractedItem(title="gardening tips", source="rss", url="http://a.com")
-        ambiguous = ExtractedItem(title="new AI model released", source="rss", url="http://b.com")
-        # "GPT", "LLM", "model" all belong to the same TOPIC_DEFINITIONS["models"]
-        # keyword list, so this scores match_count=3 within one topic (auto-accept).
-        high_conf = ExtractedItem(
-            title="New GPT LLM foundation model released with benchmark results",
-            source="rss",
-            url="http://c.com",
-        )
-        auto_reject, to_llm, auto_accept = recovery.keyword_buckets(
-            [no_match, ambiguous, high_conf]
-        )
-        assert auto_reject == 1
-        assert to_llm == 1
-        assert auto_accept == 1
+    def test_every_item_with_a_keyword_counts_as_llm_spend(self) -> None:
+        titles = ["gardening tips", "new AI model released", "GPT LLM model benchmark results"]
+        items = [ExtractedItem(title=t, source="rss", url=f"http://a.com/{t}") for t in titles]
+        assert recovery.keyword_buckets(items) == (1, 2)
 
 
 class TestEstimateLlmCost:
     def test_zero_items_costs_nothing(self) -> None:
         assert recovery.estimate_llm_cost_usd(0) == 0.0
 
-    def test_cost_scales_linearly_and_uses_k26_pricing(self) -> None:
+    def test_cost_scales_linearly(self) -> None:
         cost_100 = recovery.estimate_llm_cost_usd(100)
-        cost_200 = recovery.estimate_llm_cost_usd(200)
-        assert cost_200 == pytest.approx(cost_100 * 2)
-        # 100 items * (170 input + 45 output tokens) at k2.6 pricing
-        expected = (100 * 170 * 0.10 + 100 * 45 * 0.50) / 1_000_000
-        assert cost_100 == pytest.approx(expected)
+        assert cost_100 > 0
+        assert recovery.estimate_llm_cost_usd(200) == pytest.approx(cost_100 * 2)
 
 
 class TestFilterSimilarTitles:

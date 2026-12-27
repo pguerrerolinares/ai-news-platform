@@ -12,7 +12,14 @@ from typing import TypedDict
 
 from src.classifiers.base import BaseClassifier, ClassifiedItem
 from src.core.config import get_settings
+from src.core.logging import get_logger
 from src.extractors.base import ExtractedItem
+
+logger = get_logger(__name__)
+
+# Text read per item, here and in the LLM prompt: the pre-filter must not reject an item
+# for lack of keywords the LLM would have seen.
+MAX_TEXT_CHARS = 2000
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +239,7 @@ def classify_by_keywords(item: ExtractedItem) -> tuple[str | None, float, int]:
     Returns:
         Tuple of (topic, relevance_score, match_count) or (None, 0.0, 0) if no match.
     """
-    text = f"{item.title} {(item.text or '')[:500]}".lower()
+    text = f"{item.title} {(item.body or '')[:MAX_TEXT_CHARS]}".lower()
     match_counts = {
         topic: sum(
             re.search(rf"\b{re.escape(keyword.lower())}\b", text) is not None
@@ -266,10 +273,17 @@ class KeywordClassifier(BaseClassifier):
         enabled_topics = settings.topics_list
 
         results: list[ClassifiedItem] = []
+        below_min_relevance = 0
         for item in items:
             topic, relevance, _match_count = classify_by_keywords(item)
 
-            if topic is None or relevance < min_relevance or topic not in enabled_topics:
+            if topic is None or topic not in enabled_topics:
+                continue
+            # Few items reach the cut (5-7 keywords of one topic). It stays because this
+            # relevance is not on the LLM's scale, and storing the item would keep it without a
+            # summary for good. Dropped, the next poll retries it (not arXiv: daily feed).
+            if relevance < min_relevance:
+                below_min_relevance += 1
                 continue
 
             results.append(
@@ -282,4 +296,10 @@ class KeywordClassifier(BaseClassifier):
                 )
             )
 
+        if below_min_relevance:
+            logger.warning(
+                "keyword_fallback_dropped_items",
+                below_min_relevance=below_min_relevance,
+                kept=len(results),
+            )
         return results

@@ -400,3 +400,19 @@ class TestEdgeCases:
             result = await HackerNewsExtractor().extract()
 
         assert result == []
+
+
+class TestSelfPostText:
+    @respx.mock
+    async def test_story_text_is_kept_as_plain_article_text(self):
+        """Ask HN / Show HN bodies come from Algolia, no extra request needed."""
+        hit = {**_make_hit("1", "Ask HN: LLMs?"), "story_text": "First &gt; line<p>Second <i>x</i>"}
+        hits = [hit, _make_hit("2", "Link post")]
+        respx.get(BASE_URL).mock(return_value=httpx.Response(200, json=_algolia_response(hits)))
+        with patch("src.extractors.hackernews.get_settings", return_value=_mock_settings()):
+            result = await HackerNewsExtractor().extract()
+
+        by_title = {item.title: item for item in result}
+        assert by_title["Ask HN: LLMs?"].article_text == "First > line Second x"
+        assert by_title["Ask HN: LLMs?"].text == "Ask HN: LLMs?"
+        assert by_title["Link post"].article_text is None

@@ -27,16 +27,6 @@ def _make_item(title="New GPT model release", source="hackernews", url="https://
     return ExtractedItem(title=title, source=source, url=url, score=100)
 
 
-def _make_high_confidence_item():
-    """Item with >=3 keyword matches (auto-accepted by keyword pre-filter)."""
-    return ExtractedItem(
-        title="GPT-5 LLM achieves SOTA on MMLU benchmark with transformer architecture",
-        source="hackernews",
-        url="https://example.com/gpt5",
-        score=300,
-    )
-
-
 def _make_no_match_item():
     """Item with 0 keyword matches (auto-rejected)."""
     return ExtractedItem(
@@ -57,17 +47,42 @@ def _make_classified(item, topic="models"):
 
 
 class TestRunClassification:
-    async def test_high_confidence_auto_accepted(self):
-        """Items with >=3 keyword matches skip LLM."""
+    @pytest.mark.parametrize(
+        "title",
+        [
+            "New model",  # 1 keyword of "models"
+            "GPT LLM model",  # 3
+            "GPT LLM model benchmark",  # 4, dropped before #49
+            "GPT LLM model benchmark training",  # 5, dropped before #49
+            "GPT-5 LLM achieves SOTA on MMLU benchmark with transformer architecture",  # 7
+        ],
+    )
+    async def test_every_item_with_a_keyword_reaches_the_llm(self, title):
         settings = _mock_settings(anthropic_api_key="sk-test")
-        item = _make_high_confidence_item()
+        item = _make_item(title=title)
 
-        with patch("src.pipeline.stages.classify.get_settings", return_value=settings):
-            result = await run_classification([item])
+        with (
+            patch("src.pipeline.stages.classify.get_settings", return_value=settings),
+            patch("src.pipeline.stages.classify.LLMClassifier") as mock_cls,
+        ):
+            mock_cls.return_value.classify = AsyncMock(return_value=[])
+            await run_classification([item])
 
-        assert len(result) == 1
-        assert result[0].topic == "models"
-        assert result[0].summary is None  # No LLM = no summary
+        mock_cls.return_value.classify.assert_awaited_once_with([item])
+
+    async def test_keyword_anywhere_in_the_text_the_llm_reads_is_enough(self):
+        settings = _mock_settings(anthropic_api_key="sk-test")
+        item = _make_no_match_item()
+        item.article_text = "pizza " * 250 + "transformer"
+
+        with (
+            patch("src.pipeline.stages.classify.get_settings", return_value=settings),
+            patch("src.pipeline.stages.classify.LLMClassifier") as mock_cls,
+        ):
+            mock_cls.return_value.classify = AsyncMock(return_value=[])
+            await run_classification([item])
+
+        mock_cls.return_value.classify.assert_awaited_once_with([item])
 
     async def test_no_match_auto_rejected(self):
         """Items with 0 keyword matches are rejected without LLM."""
@@ -112,30 +127,6 @@ class TestRunClassification:
 
         mock_cls.assert_called_once()
         assert len(result) >= 1
-
-    async def test_mixed_items_split_correctly(self):
-        """Mix of high-confidence, ambiguous, and no-match items."""
-        settings = _mock_settings(anthropic_api_key="sk-test")
-        high = _make_high_confidence_item()
-        ambiguous = _make_item(title="New AI agent tool", url="https://example.com/2")
-        no_match = _make_no_match_item()
-
-        with (
-            patch("src.pipeline.stages.classify.get_settings", return_value=settings),
-            patch("src.pipeline.stages.classify.LLMClassifier") as mock_cls,
-        ):
-            mock_instance = AsyncMock()
-            mock_instance.classify = AsyncMock(
-                return_value=[_make_classified(ambiguous, topic="agents")]
-            )
-            mock_cls.return_value = mock_instance
-            result = await run_classification([high, ambiguous, no_match])
-
-        # high → auto-accepted, ambiguous → LLM, no_match → rejected
-        assert len(result) == 2
-        topics = {r.topic for r in result}
-        assert "models" in topics  # high confidence
-        assert "agents" in topics  # from LLM
 
     async def test_returns_empty_for_empty_input(self):
         settings = _mock_settings()

@@ -13,10 +13,11 @@ from src.api.caching import set_cache_header
 from src.api.errors import APIError
 from src.api.pagination import set_total_count_header
 from src.api.ratelimit import get_client_ip
-from src.api.schemas import BriefingResponse, ErrorWrapper, NewsItemResponse
+from src.api.schemas import BriefingResponse, ErrorWrapper, StoryResponse
 from src.core.database import get_session
 from src.core.models import DailyBriefing, NewsItem
 from src.core.queries import day_end_exclusive, day_start, effective_date
+from src.feed.stories import fetch_stories
 
 router = APIRouter(prefix="/api/briefings", tags=["briefings"])
 limiter = Limiter(key_func=get_client_ip)
@@ -38,12 +39,15 @@ async def get_briefing(
     request: Request,
     response: Response,
     briefing_date: date,
-    limit: int = Query(100, ge=1, le=500, description="Max items to return"),
-    offset: int = Query(0, ge=0, description="Items offset"),
+    limit: int = Query(100, ge=1, le=500, description="Max stories to return"),
+    offset: int = Query(0, ge=0, le=10_000, description="Stories to skip"),
     session: AsyncSession = Depends(get_session),
     _user: UserClaims = Depends(require_auth_or_guest),
 ) -> BriefingResponse:
-    """Get the daily briefing for a specific date, including paginated items."""
+    """Get the daily briefing for a specific date, its items grouped into stories (ADR-009).
+
+    ``limit`` and ``offset`` count stories; X-Total-Count counts the items of the date.
+    """
     result = await session.execute(select(DailyBriefing).where(DailyBriefing.date == briefing_date))
     briefing = result.scalar_one_or_none()
 
@@ -63,16 +67,16 @@ async def get_briefing(
 
     set_total_count_header(response, items_count)
 
-    # Fetch paginated items
-    items_result = await session.execute(
+    stories = await fetch_stories(
+        session,
         select(NewsItem)
         .options(*_DEFER_HEAVY_COLUMNS)
         .where(date_filter)
-        .order_by(NewsItem.score.desc().nulls_last())
-        .offset(offset)
-        .limit(limit)
+        .order_by(NewsItem.score.desc().nulls_last(), NewsItem.id),
+        limit=limit,
+        offset=offset,
     )
-    items = [NewsItemResponse.model_validate(item) for item in items_result.scalars().all()]
+    items = [StoryResponse.from_story(story) for story in stories]
 
     set_cache_header(response)
     if briefing:
