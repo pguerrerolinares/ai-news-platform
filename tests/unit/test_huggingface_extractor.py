@@ -154,15 +154,9 @@ class TestExtract:
         assert len(result) <= 3
 
     @respx.mock
-    async def test_handles_api_error(self):
+    async def test_models_failure_alone_does_not_raise(self):
         respx.get(API_URL).mock(return_value=httpx.Response(500, text="Internal Server Error"))
-        with patch("src.extractors.huggingface.get_settings", return_value=_mock_settings()):
-            result = await HuggingFaceExtractor().extract()
-        assert result == []
-
-    @respx.mock
-    async def test_handles_network_error(self):
-        respx.get(API_URL).mock(side_effect=httpx.ConnectError("connection failed"))
+        respx.get(DAILY_PAPERS_URL).mock(return_value=httpx.Response(200, json=[]))
         with patch("src.extractors.huggingface.get_settings", return_value=_mock_settings()):
             result = await HuggingFaceExtractor().extract()
         assert result == []
@@ -426,12 +420,14 @@ class TestEdgeCases:
         assert result[0].url == "https://huggingface.co/"
 
     @respx.mock
-    async def test_http_timeout(self):
-        """Timeout returns []."""
-        respx.get(API_URL).mock(side_effect=httpx.TimeoutException("read timed out"))
+    async def test_malformed_entries_keep_items_already_parsed(self):
+        """Both feeds break midway: the items parsed before that are still returned."""
+        models = [_make_model("org/model-a", downloads=5000), "not-a-model"]
+        respx.get(API_URL).mock(return_value=httpx.Response(200, json=models))
+        respx.get(DAILY_PAPERS_URL).mock(return_value=httpx.Response(500))
         with patch("src.extractors.huggingface.get_settings", return_value=_mock_settings()):
             result = await HuggingFaceExtractor().extract()
-        assert result == []
+        assert [i.title for i in result] == ["org/model-a"]
 
 
 class TestQuantizationFiltering:

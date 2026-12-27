@@ -42,6 +42,7 @@ class GitHubExtractor(BaseExtractor):
         since_date = (datetime.now(tz=UTC) - timedelta(hours=since_hours)).strftime("%Y-%m-%d")
         seen_urls: set[str] = set()
         items: list[ExtractedItem] = []
+        errors: list[Exception] = []
 
         headers: dict[str, str] = {
             "Accept": "application/vnd.github.v3+json",
@@ -61,11 +62,19 @@ class GitHubExtractor(BaseExtractor):
                         if await self._check_rate_limit(resp):
                             break
                     except Exception as exc:
+                        errors.append(exc)
                         logger.warning(
                             "github_search_failed",
                             query=query,
                             error=str(exc),
                         )
+
+        # Raise on total failure so run_extraction counts it and feeds the circuit
+        # breaker. A query that succeeds with no results is a legitimate empty run.
+        if errors and len(errors) == len(queries):
+            raise RuntimeError(
+                f"All {len(queries)} GitHub searches failed: {errors[-1]!r}"
+            ) from errors[-1]
 
         items.sort(key=lambda x: x.score or 0, reverse=True)
         items = items[:max_items]

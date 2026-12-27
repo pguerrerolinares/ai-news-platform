@@ -6,6 +6,7 @@ import time
 from unittest.mock import AsyncMock, patch
 
 import httpx
+import pytest
 import respx
 
 from src.core.config import Settings
@@ -175,18 +176,33 @@ class TestExtract:
         assert "Authorization" not in request.headers
 
     @respx.mock
-    async def test_handles_api_error_gracefully(self):
+    async def test_raises_when_every_query_fails(self):
         respx.get(SEARCH_URL).mock(
             return_value=httpx.Response(403, json={"message": "rate limited"})
         )
-        with patch("src.extractors.github.get_settings", return_value=_mock_settings()):
+        settings = _mock_settings(github_search_queries="AI,LLM")
+        with (
+            patch("src.extractors.github.get_settings", return_value=settings),
+            pytest.raises(RuntimeError, match="403"),
+        ):
+            await GitHubExtractor().extract()
+
+    @respx.mock
+    async def test_partial_failure_with_empty_success_does_not_raise(self):
+        respx.get(SEARCH_URL).mock(
+            side_effect=[
+                httpx.Response(200, json=_search_response([])),
+                httpx.ConnectError("connection failed"),
+            ]
+        )
+        settings = _mock_settings(github_search_queries="AI,LLM")
+        with patch("src.extractors.github.get_settings", return_value=settings):
             result = await GitHubExtractor().extract()
         assert result == []
 
-    @respx.mock
-    async def test_handles_network_error_gracefully(self):
-        respx.get(SEARCH_URL).mock(side_effect=httpx.ConnectError("connection failed"))
-        with patch("src.extractors.github.get_settings", return_value=_mock_settings()):
+    async def test_no_queries_configured_is_not_a_failure(self):
+        settings = _mock_settings(github_search_queries="")
+        with patch("src.extractors.github.get_settings", return_value=settings):
             result = await GitHubExtractor().extract()
         assert result == []
 
@@ -474,14 +490,6 @@ class TestEdgeCases:
             result = await GitHubExtractor().extract()
         assert len(result) == 1
         assert result[0].published_at is None
-
-    @respx.mock
-    async def test_timeout_returns_empty(self):
-        """TimeoutException returns []."""
-        respx.get(SEARCH_URL).mock(side_effect=httpx.TimeoutException("read timed out"))
-        with patch("src.extractors.github.get_settings", return_value=_mock_settings()):
-            result = await GitHubExtractor().extract()
-        assert result == []
 
     @respx.mock
     async def test_incomplete_results_still_returns_items(self):

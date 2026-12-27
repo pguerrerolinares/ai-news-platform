@@ -102,26 +102,23 @@ class GitHubTrendingExtractor(BaseExtractor):
         max_items = settings.max_items_per_source
 
         with extractor_duration_seconds.labels(source=self.source_name).time():
-            try:
-                async with httpx.AsyncClient(timeout=30) as client:
-                    resp = await client.get(
-                        TRENDING_URL,
-                        # No spoken_language_code: "en" returns old, slow-moving repos
-                        # instead of the ones that are trending.
-                        params={"since": "daily"},
-                        headers={"User-Agent": "AI-News-Platform/1.0"},
-                    )
-                    resp.raise_for_status()
-            except httpx.HTTPError as exc:
-                logger.warning("github_trending_fetch_failed", error=str(exc))
-                return []
+            # Single request: errors propagate so run_extraction counts them and
+            # feeds the circuit breaker.
+            async with httpx.AsyncClient(timeout=30) as client:
+                resp = await client.get(
+                    TRENDING_URL,
+                    # No spoken_language_code: "en" returns old, slow-moving repos
+                    # instead of the ones that are trending.
+                    params={"since": "daily"},
+                    headers={"User-Agent": "AI-News-Platform/1.0"},
+                )
+                resp.raise_for_status()
 
             all_repos = _parse_trending_html(resp.text)
             if not all_repos and len(resp.text) > 10000:
-                logger.warning(
-                    "github_trending_parse_empty",
-                    response_length=len(resp.text),
-                    hint="HTML structure may have changed",
+                raise RuntimeError(
+                    f"No repos parsed from GitHub Trending ({len(resp.text)} chars): "
+                    "HTML structure may have changed"
                 )
             if all_repos and not any(r["total_stars"] for r in all_repos):
                 logger.warning(

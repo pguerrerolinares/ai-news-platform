@@ -73,9 +73,13 @@ class HuggingFaceExtractor(BaseExtractor):
 
     async def _fetch_daily_papers(
         self, client: httpx.AsyncClient, seen_urls: set[str]
-    ) -> list[ExtractedItem]:
-        """Fetch curated daily papers from HuggingFace with arXiv abstracts."""
+    ) -> tuple[list[ExtractedItem], Exception | None]:
+        """Fetch curated daily papers from HuggingFace with arXiv abstracts.
+
+        Returns the items parsed and the error that cut the fetch short, if any.
+        """
         items: list[ExtractedItem] = []
+        error: Exception | None = None
         try:
             resp = await client.get(DAILY_PAPERS_URL)
             resp.raise_for_status()
@@ -128,9 +132,10 @@ class HuggingFaceExtractor(BaseExtractor):
                     )
                 )
         except Exception as exc:
+            error = exc
             logger.warning("huggingface_daily_papers_failed", error=str(exc))
 
-        return items
+        return items, error
 
     async def extract(self, since_hours: int = 48) -> list[ExtractedItem]:
         settings = get_settings()
@@ -140,6 +145,7 @@ class HuggingFaceExtractor(BaseExtractor):
 
         seen_urls: set[str] = set()
         items: list[ExtractedItem] = []
+        models_error: Exception | None = None
 
         with extractor_duration_seconds.labels(source=self.source_name).time():
             async with httpx.AsyncClient(
@@ -201,11 +207,19 @@ class HuggingFaceExtractor(BaseExtractor):
                             )
                         )
                 except Exception as exc:
+                    models_error = exc
                     logger.warning("huggingface_fetch_failed", error=str(exc))
 
                 # Also fetch daily papers
-                daily_items = await self._fetch_daily_papers(client, seen_urls)
+                daily_items, papers_error = await self._fetch_daily_papers(client, seen_urls)
                 items.extend(daily_items)
+
+        # Raise on total failure so run_extraction counts it and feeds the circuit
+        # breaker. One feed answering with no items is a legitimate empty run.
+        if models_error and papers_error and not items:
+            raise RuntimeError(
+                f"HuggingFace models and daily papers both failed: {models_error!r}"
+            ) from models_error
 
         items.sort(key=lambda x: x.score or 0, reverse=True)
         items = items[:max_items]
