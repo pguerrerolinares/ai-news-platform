@@ -173,11 +173,14 @@ class TestExtract:
         assert GitHubTrendingExtractor().source_name == "github"
 
     @respx.mock
-    async def test_handles_fetch_error(self):
-        respx.get(TRENDING_URL).mock(side_effect=httpx.ConnectError("failed"))
-        with patch("src.extractors.github_trending.get_settings", return_value=_mock_settings()):
-            result = await GitHubTrendingExtractor().extract()
-        assert result == []
+    async def test_raises_when_large_page_has_no_repos(self):
+        page = f"<html><body>{'x' * 10_001}</body></html>"
+        respx.get(TRENDING_URL).mock(return_value=httpx.Response(200, text=page))
+        with (
+            patch("src.extractors.github_trending.get_settings", return_value=_mock_settings()),
+            pytest.raises(RuntimeError, match="HTML structure may have changed"),
+        ):
+            await GitHubTrendingExtractor().extract()
 
     @respx.mock
     async def test_items_sorted_by_stars(self):
