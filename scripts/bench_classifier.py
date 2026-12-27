@@ -164,6 +164,9 @@ def load_dataset(path: Path) -> list[LabeledItem]:
             except json.JSONDecodeError as exc:
                 msg = f"{path}:{line_no}: invalid JSON: {exc}"
                 raise ValueError(msg) from exc
+            if not isinstance(row, dict):
+                msg = f"{path}:{line_no}: expected a JSON object, got {type(row).__name__}"
+                raise ValueError(msg)
 
             label = row.get("label")
             if label not in VALID_LABELS:
@@ -304,7 +307,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Use a deterministic fake LLM client -- no network, no API key. "
         "Smoke-tests the script only; not real metrics.",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.runs < 1:
+        parser.error(f"argument --runs: must be >= 1, got {args.runs}")
+    return args
 
 
 async def _run(args: argparse.Namespace) -> int:
