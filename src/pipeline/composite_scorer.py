@@ -25,9 +25,21 @@ DEFAULT_TOPIC_WEIGHT = 0.5
 # Sources that have no engagement data
 _NO_VELOCITY_SOURCES = frozenset({"arxiv", "rss"})
 
+# The Hacker News leading lane trusts the domain, but anyone can publish on these
+# and on their subdomains.
+_OPEN_PUBLISHING_DOMAINS = ("huggingface.co", "community.openai.com")
+
 # Minimum age floor to avoid division by zero
 _MIN_AGE_HOURS = 1.0
 _MIN_AGE_DAYS = _MIN_AGE_HOURS / 24.0
+
+
+def _is_official_announcement(metadata: dict) -> bool:
+    """True for a Hacker News story caught at 0-1 points because its domain is official."""
+    if metadata.get("lane") != "leading":
+        return False
+    host = f".{metadata.get('domain', '')}"
+    return not any(host.endswith(f".{domain}") for domain in _OPEN_PUBLISHING_DOMAINS)
 
 
 def compute_velocity(
@@ -40,9 +52,12 @@ def compute_velocity(
 ) -> float | None:
     """Compute engagement velocity for a source.
 
-    Returns None for sources without engagement data (arxiv, rss).
+    Returns None when engagement says nothing about the item: arxiv, rss and official
+    announcements from the Hacker News leading lane.
     """
-    if source in _NO_VELOCITY_SOURCES:
+    metadata = metadata or {}
+
+    if source in _NO_VELOCITY_SOURCES or _is_official_announcement(metadata):
         return None
 
     if score is None or score <= 0:
@@ -50,8 +65,6 @@ def compute_velocity(
 
     if now is None:
         now = datetime.now(UTC)
-
-    metadata = metadata or {}
 
     if source in ("github", "github_search"):
         # Trending already reports stars per day. Its items are dated at capture, so
@@ -128,6 +141,7 @@ class CompositeScorer:
         source_created_at: datetime | None,
         metadata: dict | None,
         now: datetime | None,
+        captured_at: datetime | None = None,
     ) -> float:
         if now is None:
             now = datetime.now(UTC)
@@ -135,10 +149,12 @@ class CompositeScorer:
         relevance_norm = self._normalize_relevance(relevance)
         recency = self._compute_recency(published_at, now)
         topic_weight = TOPIC_WEIGHTS.get(topic, DEFAULT_TOPIC_WEIGHT)
-        velocity = compute_velocity(source, score, source_created_at, published_at, metadata, now)
+        velocity = compute_velocity(
+            source, score, source_created_at, published_at, metadata, captured_at or now
+        )
 
         if velocity is None:
-            # No velocity: Arxiv, RSS
+            # No velocity: Arxiv, RSS, official announcements
             return (
                 self._nv_w_rel * relevance_norm
                 + self._nv_w_rec * recency
@@ -167,7 +183,12 @@ class CompositeScorer:
         )
 
     def score_newsitem(self, item: object, now: datetime | None = None) -> float:
-        """Rescore a persisted NewsItem with current time."""
+        """Rescore a persisted NewsItem: recency as of ``now``, velocity as of capture.
+
+        The engagement score is stored once, at ingestion, so dividing it by the age at read
+        time would sink every item within hours. With ``now=item.created_at`` this returns
+        what the pipeline computed, unless a later upsert raised the stored score.
+        """
         return self._composite(
             source=getattr(item, "source", ""),
             score=getattr(item, "score", None),
@@ -177,6 +198,7 @@ class CompositeScorer:
             source_created_at=getattr(item, "source_created_at", None),
             metadata=getattr(item, "metadata_", None),
             now=now,
+            captured_at=getattr(item, "created_at", None),
         )
 
     def score_batch(self, items: list[ClassifiedItem]) -> list[ClassifiedItem]:

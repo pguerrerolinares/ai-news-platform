@@ -125,8 +125,8 @@ class Settings(BaseSettings):
     composite_recency_window_hours: float = 48.0
     # --- Velocity Thresholds (saturation point = 1.0) ---
     velocity_threshold_github: float = 1000.0  # stars/day (p95)
-    velocity_threshold_hackernews: float = 0.15  # points/hour (p95)
-    velocity_threshold_reddit: float = 0.15  # upvotes/hour (aligned with HN)
+    velocity_threshold_hackernews: float = 100.0  # points/hour at capture (~p95, ADR-010)
+    velocity_threshold_reddit: float = 100.0  # upvotes/hour (aligned with HN, not measured)
     velocity_threshold_huggingface: float = 1_000_000.0  # downloads/day (p95)
     velocity_threshold_huggingface_paper: float = 50.0  # upvotes/hour
 
