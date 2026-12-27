@@ -113,6 +113,13 @@ class TestLoadDataset:
         with pytest.raises(ValueError, match="invalid JSON"):
             bench_classifier.load_dataset(path)
 
+    @pytest.mark.parametrize("line", ["[1]", "3", '"news"', "null"])
+    def test_rejects_json_line_that_is_not_an_object(self, tmp_path, line):
+        path = tmp_path / "ds.jsonl"
+        path.write_text(json.dumps(SYNTHETIC_ROWS[0]) + "\n" + line + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=r"ds\.jsonl:2: .*JSON object"):
+            bench_classifier.load_dataset(path)
+
 
 # ---------------------------------------------------------------------------
 # scoring
@@ -250,6 +257,28 @@ class TestCli:
         assert "recall" in result.stdout.lower()
         assert "false_positives" in result.stdout.lower() or "fp" in result.stdout.lower()
         assert "news=2" in result.stdout or "news: 2" in result.stdout.lower()
+
+    @pytest.mark.parametrize("runs", ["0", "-1"])
+    def test_non_positive_runs_fails_with_message(self, tmp_path, runs):
+        dataset_path = _write_dataset(tmp_path / "synthetic.jsonl", SYNTHETIC_ROWS)
+        result = subprocess.run(  # noqa: S603
+            [
+                sys.executable,
+                str(SCRIPT_PATH),
+                "--dataset",
+                str(dataset_path),
+                "--dry-run",
+                "--runs",
+                runs,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            cwd=REPO_ROOT,
+        )
+        assert result.returncode == 2
+        assert "--runs" in result.stderr
+        assert "Traceback" not in result.stderr
 
     def test_missing_dataset_argument_fails_fast(self):
         result = subprocess.run(  # noqa: S603
