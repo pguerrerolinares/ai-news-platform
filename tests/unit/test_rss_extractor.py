@@ -247,8 +247,8 @@ class TestExtract:
         assert result == []
 
     @respx.mock
-    async def test_http_error_returns_empty_list(self):
-        """An HTTP 500 error should be handled gracefully, returning []."""
+    async def test_http_error_raises(self):
+        """An HTTP 500 on the only request is a total failure."""
         respx.get(FEED_URL_OPENAI_PINNED).mock(
             return_value=httpx.Response(500, text="Internal Server Error"),
         )
@@ -256,13 +256,12 @@ class TestExtract:
         settings = _mock_settings()
         with patch("src.extractors.rss.get_settings", return_value=settings):
             extractor = RSSExtractor()
-            result = await extractor.extract()
-
-        assert result == []
+            with pytest.raises(RuntimeError, match="All 1 RSS feeds failed"):
+                await extractor.extract()
 
     @respx.mock
-    async def test_network_error_returns_empty_list(self):
-        """A network-level exception should be caught, returning []."""
+    async def test_network_error_raises(self):
+        """A network error on the only request is a total failure."""
         respx.get(FEED_URL_OPENAI_PINNED).mock(
             side_effect=httpx.ConnectError("Connection refused"),
         )
@@ -270,9 +269,8 @@ class TestExtract:
         settings = _mock_settings()
         with patch("src.extractors.rss.get_settings", return_value=settings):
             extractor = RSSExtractor()
-            result = await extractor.extract()
-
-        assert result == []
+            with pytest.raises(RuntimeError, match="All 1 RSS feeds failed"):
+                await extractor.extract()
 
     @respx.mock
     async def test_item_metadata_contains_expected_keys(self):
@@ -375,8 +373,11 @@ class TestExtract:
         )
         extractor = RSSExtractor()
         with patch("src.extractors.rss.get_settings", return_value=_mock_settings()):
-            with patch("src.extractors.rss.feedparser.parse", side_effect=TimeoutError):
-                assert await extractor.extract() == []
+            with (
+                patch("src.extractors.rss.feedparser.parse", side_effect=TimeoutError),
+                pytest.raises(RuntimeError, match="All 1 RSS feeds failed"),
+            ):
+                await extractor.extract()
             assert len(await extractor.extract()) == 1
         assert "If-None-Match" not in route.calls.last.request.headers
 
@@ -522,8 +523,8 @@ class TestEdgeCases:
     """Edge-case tests for RSSExtractor robustness."""
 
     @respx.mock
-    async def test_feed_http_404(self):
-        """Feed returning 404 is skipped, returns []."""
+    async def test_feed_http_404_raises(self):
+        """A 404 on the only feed is a total failure."""
         respx.get(FEED_URL_OPENAI_PINNED).mock(
             return_value=httpx.Response(404, text="Not Found"),
         )
@@ -531,13 +532,12 @@ class TestEdgeCases:
         settings = _mock_settings()
         with patch("src.extractors.rss.get_settings", return_value=settings):
             extractor = RSSExtractor()
-            result = await extractor.extract()
-
-        assert result == []
+            with pytest.raises(RuntimeError, match="All 1 RSS feeds failed"):
+                await extractor.extract()
 
     @respx.mock
-    async def test_timeout_returns_empty(self):
-        """Feed timeout is handled gracefully, returning []."""
+    async def test_timeout_raises(self):
+        """A timeout on the only feed is a total failure."""
         respx.get(FEED_URL_OPENAI_PINNED).mock(
             side_effect=httpx.TimeoutException("read timed out"),
         )
@@ -545,9 +545,8 @@ class TestEdgeCases:
         settings = _mock_settings()
         with patch("src.extractors.rss.get_settings", return_value=settings):
             extractor = RSSExtractor()
-            result = await extractor.extract()
-
-        assert result == []
+            with pytest.raises(RuntimeError, match="All 1 RSS feeds failed"):
+                await extractor.extract()
 
 
 class TestRSSETags:

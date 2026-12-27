@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import httpx
+import pytest
 
 from src.extractors.base import ExtractedItem
 from src.extractors.webscraper import (
@@ -247,8 +248,8 @@ class TestExtract:
         assert "AI Article" in titles
         assert "ML Article" in titles
 
-    async def test_extract_handles_failed_index_fetch(self):
-        """If index page returns error, return empty list."""
+    async def test_extract_raises_on_failed_index_fetch(self):
+        """An HTTP error on the only index page is a total failure."""
 
         async def mock_get(client, url, **kwargs):
             raise httpx.HTTPStatusError(
@@ -260,15 +261,17 @@ class TestExtract:
         settings = _mock_settings()
         with patch("src.extractors.webscraper.get_settings", return_value=settings):
             extractor = WebScraperExtractor()
-            with patch("src.extractors.webscraper.safe_get", side_effect=mock_get):
-                result = await extractor.extract()
-
-        assert result == []
+            with (
+                patch("src.extractors.webscraper.safe_get", side_effect=mock_get),
+                pytest.raises(RuntimeError, match="All 1 index pages failed"),
+            ):
+                await extractor.extract()
 
     async def test_extract_skips_failed_article_fetch(self):
-        """Failed article fetches are skipped; successful ones are returned."""
+        """Articles that fail to load or to parse are skipped; the rest are returned."""
         index_html = """\
         <html><body>
+        <a href="https://example.com/blog/unparseable-article">Unparseable</a>
         <a href="https://example.com/blog/good-article">Good</a>
         <a href="https://example.com/blog/bad-article">Bad</a>
         </body></html>
@@ -285,6 +288,8 @@ class TestExtract:
                 return _response(200, index_html, url_str)
             if "good-article" in url_str:
                 return _response(200, good_html, url_str)
+            if "unparseable-article" in url_str:
+                return _response(200, "<!DOCTYPE html>", url_str)
             raise httpx.ConnectError("Connection refused")
 
         settings = _mock_settings()
@@ -356,8 +361,8 @@ class TestExtract:
         assert item.metadata["word_count"] > 0
         assert item.metadata["index_url"] == "https://example.com/news"
 
-    async def test_extract_handles_connection_error(self):
-        """If httpx raises for all index pages, return empty."""
+    async def test_extract_raises_on_connection_error(self):
+        """A network error on every index page is a total failure."""
 
         async def mock_get(client, url, **kwargs):
             raise httpx.ConnectError("Connection refused")
@@ -365,7 +370,8 @@ class TestExtract:
         settings = _mock_settings()
         with patch("src.extractors.webscraper.get_settings", return_value=settings):
             extractor = WebScraperExtractor()
-            with patch("src.extractors.webscraper.safe_get", side_effect=mock_get):
-                result = await extractor.extract()
-
-        assert result == []
+            with (
+                patch("src.extractors.webscraper.safe_get", side_effect=mock_get),
+                pytest.raises(RuntimeError, match="All 1 index pages failed"),
+            ):
+                await extractor.extract()

@@ -18,10 +18,10 @@ from readability import Document
 
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import extractor_duration_seconds, extractor_errors_total
+from src.core.metrics import extractor_duration_seconds
 from src.core.ssrf import safe_get
 from src.core.text_utils import strip_html
-from src.extractors._common import record_extraction
+from src.extractors._common import raise_if_all_failed, record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -55,12 +55,11 @@ _USER_AGENT = "ai-news-platform/1.0 (+https://pguerrero.me)"
 
 
 def _extract_links_from_html(raw_html: str, base_url: str) -> list[str]:
-    """Return the absolute URLs of the page's <a> tags, skipping #, javascript: and mailto:."""
-    try:
-        tree = lxml_html.fromstring(raw_html)
-    except Exception:
-        logger.warning("extract_links_parse_failed", base_url=base_url)
-        return []
+    """Return the absolute URLs of the page's <a> tags, skipping #, javascript: and mailto:.
+
+    Raises if the page cannot be parsed (e.g. an empty body): that is not a page without links.
+    """
+    tree = lxml_html.fromstring(raw_html)
 
     links: list[str] = []
     for anchor in tree.iter("a"):
@@ -173,6 +172,7 @@ class WebScraperExtractor(BaseExtractor):
             return []
 
         items: list[ExtractedItem] = []
+        errors: list[Exception] = []
 
         with extractor_duration_seconds.labels(source=self.source_name).time():
             # follow_redirects=False: safe_get re-validates each redirect hop
@@ -191,12 +191,14 @@ class WebScraperExtractor(BaseExtractor):
                         new_items = await self._scrape_index_page(client, index_url, remaining)
                         items.extend(new_items)
                     except Exception as exc:
-                        extractor_errors_total.labels(source=self.source_name).inc()
+                        errors.append(exc)
                         logger.warning(
                             "webscraper_index_failed",
                             index_url=index_url,
                             error=str(exc),
                         )
+
+        raise_if_all_failed(errors, len(urls), "index pages")
 
         record_extraction(logger, self.source_name, items, index_urls=len(urls))
 
@@ -229,6 +231,12 @@ class WebScraperExtractor(BaseExtractor):
             try:
                 article_resp = await safe_get(client, article_url)
                 article_resp.raise_for_status()
+                article_html = article_resp.text
+                if not article_html.strip():
+                    continue
+                # Raises on a page it cannot parse; that must not cost the index its other articles.
+                doc = Document(article_html)
+                content_html = doc.summary()
             except Exception as exc:
                 logger.warning(
                     "webscraper_article_fetch_failed",
@@ -237,12 +245,6 @@ class WebScraperExtractor(BaseExtractor):
                 )
                 continue
 
-            article_html = article_resp.text
-            if not article_html.strip():
-                continue
-
-            doc = Document(article_html)
-            content_html = doc.summary()
             clean_text = _html_to_text(content_html)
 
             if not clean_text.strip():

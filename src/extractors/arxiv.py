@@ -9,18 +9,21 @@ RSS endpoint: https://rss.arxiv.org/rss/{category}
 
 from __future__ import annotations
 
-import asyncio
 import html
 import re
 
-import feedparser
 import httpx
 
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import extractor_duration_seconds, extractor_errors_total
+from src.core.metrics import extractor_duration_seconds
 from src.core.text_utils import extract_feed_author, strip_html
-from src.extractors._common import parse_feed_date, record_extraction
+from src.extractors._common import (
+    parse_feed,
+    parse_feed_date,
+    raise_if_all_failed,
+    record_extraction,
+)
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -51,6 +54,7 @@ class ArxivExtractor(BaseExtractor):
         keyword_pattern = self._build_keyword_regex(keywords)
         seen_ids: set[str] = set()
         items: list[ExtractedItem] = []
+        errors: list[Exception] = []
 
         with extractor_duration_seconds.labels(source=self.source_name).time():
             async with httpx.AsyncClient(
@@ -64,18 +68,18 @@ class ArxivExtractor(BaseExtractor):
                         )
                         items.extend(new_items)
                     except Exception as exc:
+                        errors.append(exc)
                         logger.warning(
                             "arxiv_fetch_failed",
                             category=category,
                             error=str(exc),
                         )
 
+        raise_if_all_failed(errors, len(categories), "arXiv feeds")
+
         items = items[:max_items]
 
         record_extraction(logger, self.source_name, items, categories=len(categories))
-
-        if not items:
-            extractor_errors_total.labels(source=self.source_name).inc()
 
         return items
 
@@ -91,7 +95,7 @@ class ArxivExtractor(BaseExtractor):
         resp = await client.get(url)
         resp.raise_for_status()
 
-        feed = await asyncio.to_thread(feedparser.parse, resp.text)
+        feed = await parse_feed(resp.text)
         items: list[ExtractedItem] = []
 
         for entry in feed.entries:

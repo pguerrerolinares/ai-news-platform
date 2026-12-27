@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import httpx
+import pytest
 import respx
 
 from src.extractors.arxiv import RSS_BASE, ArxivExtractor
@@ -215,8 +216,8 @@ class TestExtract:
         assert result == []
 
     @respx.mock
-    async def test_http_error_returns_empty_list(self):
-        """An HTTP 500 error should be handled gracefully, returning []."""
+    async def test_http_error_raises(self):
+        """An HTTP 500 on the only request is a total failure."""
         respx.get(f"{RSS_BASE}/cs.AI").mock(
             return_value=httpx.Response(500, text="Internal Server Error"),
         )
@@ -224,13 +225,12 @@ class TestExtract:
         settings = _mock_settings()
         with patch("src.extractors.arxiv.get_settings", return_value=settings):
             extractor = ArxivExtractor()
-            result = await extractor.extract()
-
-        assert result == []
+            with pytest.raises(RuntimeError, match="All 1 arXiv feeds failed"):
+                await extractor.extract()
 
     @respx.mock
-    async def test_network_error_returns_empty_list(self):
-        """A network-level exception should be caught, returning []."""
+    async def test_network_error_raises(self):
+        """A network error on the only request is a total failure."""
         respx.get(f"{RSS_BASE}/cs.AI").mock(
             side_effect=httpx.ConnectError("Connection refused"),
         )
@@ -238,9 +238,8 @@ class TestExtract:
         settings = _mock_settings()
         with patch("src.extractors.arxiv.get_settings", return_value=settings):
             extractor = ArxivExtractor()
-            result = await extractor.extract()
-
-        assert result == []
+            with pytest.raises(RuntimeError, match="All 1 arXiv feeds failed"):
+                await extractor.extract()
 
     @respx.mock
     async def test_item_metadata_contains_expected_keys(self):
@@ -372,17 +371,18 @@ class TestEdgeCases:
     """Edge cases for ArxivExtractor."""
 
     @respx.mock
-    async def test_malformed_xml_returns_empty(self):
-        """Malformed RSS body returns empty list, no crash."""
+    async def test_malformed_xml_raises(self):
+        """A 200 whose body is not a feed is a failed request, not an empty feed."""
         respx.get(f"{RSS_BASE}/cs.AI").mock(
             return_value=httpx.Response(200, text="<broken xml"),
         )
 
         settings = _mock_settings()
-        with patch("src.extractors.arxiv.get_settings", return_value=settings):
-            result = await ArxivExtractor().extract()
-
-        assert result == []
+        with (
+            patch("src.extractors.arxiv.get_settings", return_value=settings),
+            pytest.raises(RuntimeError, match="All 1 arXiv feeds failed"),
+        ):
+            await ArxivExtractor().extract()
 
     @respx.mock
     async def test_entry_no_link(self):
@@ -442,17 +442,18 @@ class TestEdgeCases:
         assert result == []
 
     @respx.mock
-    async def test_timeout_returns_empty(self):
-        """Network timeout is handled gracefully."""
+    async def test_timeout_raises(self):
+        """A timeout on the only request is a total failure."""
         respx.get(f"{RSS_BASE}/cs.AI").mock(
             side_effect=httpx.ReadTimeout("Read timed out"),
         )
 
         settings = _mock_settings()
-        with patch("src.extractors.arxiv.get_settings", return_value=settings):
-            result = await ArxivExtractor().extract()
-
-        assert result == []
+        with (
+            patch("src.extractors.arxiv.get_settings", return_value=settings),
+            pytest.raises(RuntimeError, match="All 1 arXiv feeds failed"),
+        ):
+            await ArxivExtractor().extract()
 
     def test_build_keyword_regex_empty_list(self):
         """Empty keyword list returns None pattern."""

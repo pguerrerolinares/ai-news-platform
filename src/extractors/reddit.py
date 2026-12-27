@@ -17,8 +17,8 @@ import httpx
 
 from src.core.config import get_settings
 from src.core.logging import get_logger
-from src.core.metrics import extractor_duration_seconds, extractor_errors_total
-from src.extractors._common import record_extraction
+from src.core.metrics import extractor_duration_seconds
+from src.extractors._common import raise_if_all_failed, record_extraction
 from src.extractors.base import BaseExtractor, ExtractedItem
 
 logger = get_logger(__name__)
@@ -86,6 +86,7 @@ class RedditExtractor(BaseExtractor):
 
         seen_ids: set[str] = set()
         items: list[ExtractedItem] = []
+        errors: list[Exception] = []
 
         with extractor_duration_seconds.labels(source=self.source_name).time():
             async with httpx.AsyncClient(
@@ -108,19 +109,19 @@ class RedditExtractor(BaseExtractor):
                         )
                         items.extend(new_items)
                     except Exception as exc:
+                        errors.append(exc)
                         logger.warning(
                             "reddit_fetch_failed",
                             subreddit=subreddit,
                             error=str(exc),
                         )
 
+        raise_if_all_failed(errors, len(subreddits), "subreddits")
+
         items.sort(key=lambda x: x.score or 0, reverse=True)
         items = items[:max_items]
 
         record_extraction(logger, self.source_name, items, subreddits=len(subreddits))
-
-        if not items:
-            extractor_errors_total.labels(source=self.source_name).inc()
 
         return items
 
@@ -142,7 +143,7 @@ class RedditExtractor(BaseExtractor):
         data = resp.json()
 
         items: list[ExtractedItem] = []
-        children = data.get("data", {}).get("children", [])
+        children = data["data"]["children"]
 
         for child in children:
             post = child.get("data", {})
