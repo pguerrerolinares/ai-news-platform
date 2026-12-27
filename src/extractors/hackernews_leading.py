@@ -125,7 +125,8 @@ class HackerNewsLeadingExtractor(BaseExtractor):
         items: list[ExtractedItem] = []
         for hit in data.get("hits", []):
             url = hit.get("url")
-            if not url:
+            # Browsers read "\\" as "/", urlparse does not: they would disagree on the host.
+            if not url or "\\" in url:
                 continue
 
             host = urlparse(url).netloc.lower().split(":")[0].rstrip(".")
