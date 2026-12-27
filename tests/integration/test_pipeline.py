@@ -7,11 +7,16 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from src.core.models import DailyBriefing, ItemEmbedding, NewsItem
-from src.pipeline.stages.store import embed_new_items, save_briefing, store_classified_items
+from src.pipeline.stages.store import (
+    embed_new_items,
+    embed_new_items_with_status,
+    save_briefing,
+    store_classified_items,
+)
 from src.rag.embeddings import EmbeddingService
 from tests.factories import make_classified_item
 from tests.integration.conftest import seed_news_item
@@ -284,3 +289,71 @@ class TestEmbedNewItems:
         assert count == 3
         result = await db_session.execute(select(func.count(ItemEmbedding.item_id)))
         assert result.scalar_one() == 3
+
+    async def test_concurrent_runs_embed_each_item_once(
+        self, integration_engine: AsyncEngine
+    ) -> None:
+        """#19: two tiers over the same pending items must not send the same texts twice."""
+        titles = [f"Concurrent embed {i}" for i in range(20)]
+        sent: list[str] = []
+
+        async def embed_batch(texts: list[str]) -> list[list[float]]:
+            sent.extend(texts)
+            await asyncio.sleep(0.2)  # the other run gets here meanwhile, unless it waits
+            return [[0.5] * 512 for _ in texts]
+
+        mock_embed = AsyncMock(spec=EmbeddingService)
+        mock_embed.prepare_text = EmbeddingService.prepare_text
+        mock_embed.embed_batch.side_effect = embed_batch
+
+        async def run() -> tuple[int, bool]:
+            async with AsyncSession(integration_engine, expire_on_commit=False) as s:
+                return await embed_new_items_with_status(s, mock_embed)
+
+        try:
+            async with AsyncSession(integration_engine) as s:
+                for title in titles:
+                    await seed_news_item(s, title=title)
+                await s.commit()
+
+            results = await asyncio.gather(run(), run())
+
+            assert sorted(results) == [(0, False), (20, False)]
+            assert sorted(sent) == sorted(titles)
+        finally:
+            async with AsyncSession(integration_engine) as s:
+                await s.execute(delete(NewsItem).where(NewsItem.title.in_(titles)))
+                await s.commit()
+
+    async def test_does_not_wait_for_items_another_run_is_updating(
+        self, integration_engine: AsyncEngine
+    ) -> None:
+        """#19: waiting on a row held by store_classified_items is half of a deadlock."""
+        mock_embed = AsyncMock(spec=EmbeddingService)
+        mock_embed.prepare_text = EmbeddingService.prepare_text
+        mock_embed.embed_batch.side_effect = lambda texts: [[0.5] * 512 for _ in texts]
+        ids = []
+        try:
+            async with AsyncSession(integration_engine, expire_on_commit=False) as s:
+                held = await seed_news_item(s, title="Held")
+                free = await seed_news_item(s, title="Free")
+                ids = [held.id, free.id]
+                await s.commit()
+
+            async with (
+                AsyncSession(integration_engine) as storing,
+                AsyncSession(integration_engine, expire_on_commit=False) as embedding,
+            ):
+                await storing.execute(
+                    update(NewsItem).where(NewsItem.id == held.id).values(content_hash="changed")
+                )
+                result = await asyncio.wait_for(
+                    embed_new_items_with_status(embedding, mock_embed), timeout=5
+                )
+
+            assert result == (1, False)
+            mock_embed.embed_batch.assert_awaited_once_with(["Free"])
+        finally:
+            async with AsyncSession(integration_engine) as s:
+                await s.execute(delete(NewsItem).where(NewsItem.id.in_(ids)))
+                await s.commit()
