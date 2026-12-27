@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { DatePicker } from '@/components/date-picker'
 import { IconChevronLeft, IconChevronRight, IconRefresh } from '@tabler/icons-react'
 import type { Briefing } from '@/lib/types'
+import { ApiError } from '@/lib/api'
 import { useApiQuery } from '@/hooks/use-api-query'
 import { useDocumentTitle } from '@/hooks/use-document-title'
 
@@ -39,7 +40,7 @@ export default function BriefingPage() {
   )
   const briefing = error ? undefined : data?.data
   const ungrouped = briefing?.items.filter((item) => item.coverage === null).length ?? 0
-  const notFound = error != null && /404|not found/i.test(error.message)
+  const notFound = error instanceof ApiError && error.code === 'BRIEFING_NOT_FOUND'
 
   const isToday = format(new Date(), 'yyyy-MM-dd') === dateStr
 

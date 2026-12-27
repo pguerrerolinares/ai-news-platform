@@ -58,3 +58,30 @@ describe('ensureToken single-flight (api.ts, guest-token race)', () => {
     expect(guestTokenCalls).toHaveLength(1)
   })
 })
+
+describe('apiGet errors', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps the error code of the API next to its message', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/auth/guest')) {
+        return jsonResponse({ access_token: 'guest-tok', expires_in: 3600 })
+      }
+      return new Response(
+        JSON.stringify({
+          error: { code: 'BRIEFING_NOT_FOUND', message: 'No data found for 2026-01-01' },
+        }),
+        { status: 404 },
+      )
+    }))
+
+    const { apiGet } = await import('./api')
+
+    await expect(apiGet('/api/briefings/2026-01-01')).rejects.toMatchObject({
+      code: 'BRIEFING_NOT_FOUND',
+      message: 'No data found for 2026-01-01',
+    })
+  })
+})
