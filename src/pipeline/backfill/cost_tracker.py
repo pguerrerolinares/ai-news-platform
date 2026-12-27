@@ -11,10 +11,11 @@ INPUT_PRICE_PER_M = 0.10
 OUTPUT_PRICE_PER_M = 0.50
 
 # Estimated tokens per item for LLM classification.
-# Prompt is ~900 tokens fixed overhead + ~80 tokens per item in a batch of 10.
-# Output is ~45 tokens per item (JSON entry + English summary for accepted items).
-EST_INPUT_TOKENS_PER_ITEM = 170
-EST_OUTPUT_TOKENS_PER_ITEM = 45
+# Measured with <=200 chars of text per item, which is what the backfills send (titles and
+# repo descriptions), in batches of 10 at effort "low"; output includes thinking (ADR-008).
+# An item with the full 2,000 chars takes ~800 input tokens.
+EST_INPUT_TOKENS_PER_ITEM = 240
+EST_OUTPUT_TOKENS_PER_ITEM = 170
 
 _WARNING_THRESHOLD = 0.80  # warn at 80% of budget
 

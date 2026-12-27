@@ -128,6 +128,7 @@
 - [x] **Two-phase classification (keyword pre-filter → LLM)** — Done (2026-03-17).
   ≥3 keyword matches → auto-accept (no LLM). 0 matches → reject. 1-2 → LLM.
   Saves ~1 LLM batch/cycle. Auto-accepted items have no summary (trade-off).
+  Superseded by ADR-008: ≥1 match → LLM, no auto-accept.
 
 - [x] **Reduce embedding dimensions 1536→512** — Done (2026-03-17). Migration 013 drops
   old embeddings, alters column to vector(512), recreates HNSW index. Embedding service

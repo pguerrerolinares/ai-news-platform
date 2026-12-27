@@ -1,6 +1,7 @@
 """Pipeline orchestrator — chains composable stages.
 
-extract -> dedup -> seen_filter -> validate -> classify -> score -> validate -> store -> embed
+extract -> dedup -> seen_filter -> validate -> fetch articles -> classify -> score
+-> validate -> store -> embed
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from src.core.metrics import (
     validation_duration_seconds,
 )
 from src.core.models import PipelineRun
+from src.extractors.article_text import fetch_article_texts
 from src.pipeline.circuit_breaker import CircuitBreaker
 from src.pipeline.dedup import deduplicate_items
 from src.pipeline.stages.classify import run_classification
@@ -70,6 +72,7 @@ async def run_pipeline(
     2. Deduplicate by hash (content + URL)
     2.5. Filter already seen (persistent DB dedup)
     3. Pre-validate (reject items without title/URL)
+    3.5. Download the articles HN stories link to
     4. Classify (keyword pre-filter + LLM) + event dedup + variant collapse
     5. Composite scoring
     6. Credibility validation
@@ -152,6 +155,9 @@ async def run_pipeline(
                 valid=len(valid_items),
                 rejected=len(unique_items) - len(valid_items),
             )
+
+        # 3.5. Linked articles, only for items not stored yet
+        await fetch_article_texts(valid_items)
 
         # 4. Classify + event dedup + variant collapse
         classified = await run_classification(valid_items)

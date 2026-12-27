@@ -6,11 +6,7 @@ import functools
 
 from src.classifiers.base import ClassifiedItem
 from src.classifiers.event_dedup import deduplicate_events
-from src.classifiers.keyword import (
-    KeywordClassifier,
-    _calculate_priority,
-    classify_by_keywords,
-)
+from src.classifiers.keyword import KeywordClassifier, classify_by_keywords
 from src.classifiers.llm import LLMClassifier
 from src.core.config import get_settings
 from src.core.logging import get_logger
@@ -20,16 +16,13 @@ from src.feed.variant_collapse import collapse_variants
 
 logger = get_logger(__name__)
 
-# Items with >= this many keyword matches skip LLM (high confidence)
-HIGH_CONFIDENCE_THRESHOLD = 3
-
 
 @functools.cache
 def _warn_no_llm_api_key() -> None:
-    """Log once per process that ambiguous items are classified keyword-only (#32).
+    """Log once per process that items are classified keyword-only (#32).
 
     Without an API key, classification silently degrades to KeywordClassifier
-    for every ambiguous item; without this the operator has no signal at all.
+    for every item; without this the operator has no signal at all.
     """
     logger.warning("classifier_no_llm_api_key_using_keyword_fallback")
 
@@ -38,9 +31,7 @@ async def run_classification(items: list[ExtractedItem]) -> list[ClassifiedItem]
     """Classify items, deduplicate events, and collapse HF variants.
 
     Steps:
-    1. Two-phase classification:
-       a. Keyword pre-filter: >=3 matches → auto-accept, 0 → reject
-       b. Ambiguous (1-2 matches) → LLM for precise topic + summary
+    1. Two-phase classification: 0 keyword matches → reject, the rest → LLM
     2. Event deduplication (fuzzy title matching)
     3. HuggingFace variant collapse
     """
@@ -48,54 +39,27 @@ async def run_classification(items: list[ExtractedItem]) -> list[ClassifiedItem]
         return []
 
     settings = get_settings()
-    enabled_topics = settings.topics_list
-    min_relevance = settings.min_relevance_score
 
     # 1. Two-phase classification.
     with classification_duration_seconds.time():
-        auto_accepted: list[ClassifiedItem] = []
-        ambiguous: list[ExtractedItem] = []
+        # No keyword of any topic: rejected without spending an LLM call.
+        candidates = [item for item in items if classify_by_keywords(item)[2] >= 1]
 
-        for item in items:
-            topic, relevance, match_count = classify_by_keywords(item)
-
-            if match_count >= HIGH_CONFIDENCE_THRESHOLD:
-                # High confidence: auto-accept with keyword classification
-                if topic and topic in enabled_topics and relevance >= min_relevance:
-                    priority = _calculate_priority(item, relevance)
-                    auto_accepted.append(
-                        ClassifiedItem(
-                            item=item,
-                            topic=topic,
-                            relevance_score=relevance,
-                            summary=None,
-                            priority=priority,
-                        )
-                    )
-            elif match_count >= 1:
-                # Ambiguous: send to LLM for precise classification + summary
-                ambiguous.append(item)
-            # match_count == 0: auto-reject (no AI keywords at all)
-
-        # Classify ambiguous items via LLM (or keyword fallback if no API key)
-        llm_classified: list[ClassifiedItem] = []
-        if ambiguous:
+        classified: list[ClassifiedItem] = []
+        if candidates:
             if settings.anthropic_api_key:
                 classifier = LLMClassifier()
             else:
                 _warn_no_llm_api_key()
                 classifier = KeywordClassifier()
-            llm_classified = await classifier.classify(ambiguous)
-
-        classified = auto_accepted + llm_classified
+            classified = await classifier.classify(candidates)
 
     items_classified_total.inc(len(classified))
     logger.info(
         "classification_complete",
         count=len(classified),
-        auto_accepted=len(auto_accepted),
-        llm_classified=len(llm_classified),
-        rejected=len(items) - len(auto_accepted) - len(ambiguous),
+        candidates=len(candidates),
+        rejected_no_keywords=len(items) - len(candidates),
     )
 
     # 2. Event dedup (fuzzy title matching, no LLM needed).

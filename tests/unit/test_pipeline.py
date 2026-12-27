@@ -86,12 +86,13 @@ def _patched_pipeline(
         patch("src.pipeline.pipeline.get_settings", return_value=settings),
         patch("src.pipeline.pipeline.run_extraction", AsyncMock(return_value=items)),
         patch("src.pipeline.pipeline.deduplicate_items", return_value=items),
+        patch("src.pipeline.pipeline.fetch_article_texts", AsyncMock()) as fetch_articles,
         patch("src.pipeline.pipeline.run_classification", classify),
         patch("src.pipeline.pipeline.run_scoring", return_value=classified),
         patch("src.pipeline.pipeline.CredibilityValidator") as validator_cls,
     ):
         validator_cls.return_value.validate = validate
-        yield SimpleNamespace(classify=classify, validate=validate)
+        yield SimpleNamespace(classify=classify, validate=validate, fetch_articles=fetch_articles)
 
 
 def _mock_session():
@@ -348,6 +349,21 @@ class TestRunPipeline:
 
         assert result is True
         stages.classify.assert_called_once_with(_extracted_items)
+
+    async def test_articles_are_fetched_before_classifying(self, _extracted_items):
+        settings = _mock_settings(enabled_sources="hackernews", anthropic_api_key="")
+
+        async def _fetch(items):
+            for item in items:
+                item.article_text = "article"
+
+        with _patched_pipeline(settings, _extracted_items) as stages:
+            stages.fetch_articles.side_effect = _fetch
+            stages.classify.side_effect = lambda items: (
+                [] if all(i.article_text == "article" for i in items) else pytest.fail("no text")
+            )
+            assert await run_pipeline(_mock_session()) is True
+        stages.classify.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_pipeline_calls_validate(

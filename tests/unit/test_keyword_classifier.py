@@ -8,6 +8,7 @@ import pytest
 
 from src.classifiers.base import ClassifiedItem
 from src.classifiers.keyword import (
+    MAX_TEXT_CHARS,
     TOPIC_DEFINITIONS,
     KeywordClassifier,
     _calculate_priority,
@@ -159,16 +160,14 @@ class TestClassifyByKeywords:
         topic, score, _count = classify_by_keywords(item)
         assert score <= 1.0
 
-    def test_text_truncated_to_500_chars(self):
-        """Only first 500 chars of text should be used."""
-        # Keywords only in the part beyond 500 chars
-        padding = "x " * 300  # 600 chars of padding
+    def test_text_is_read_up_to_the_same_cap_as_the_llm(self):
+        """Keywords past MAX_TEXT_CHARS are not counted."""
+        padding = "x " * MAX_TEXT_CHARS
         item = make_extracted_item(
             title="General news article",
             text=padding + "GPT LLM transformer model benchmark MMLU SOTA",
         )
         topic, _, _count = classify_by_keywords(item)
-        # Title has no keywords and text keywords are beyond 500 chars cutoff
         assert topic is None
 
 
@@ -439,3 +438,15 @@ class TestKeywordEdgeCases:
             ]
             results = await classifier.classify(items)
             assert len(results) == 0
+
+
+async def test_fallback_logs_the_items_it_drops_below_min_relevance():
+    item = make_extracted_item(title="GPT LLM model benchmark", text=None)
+    with (
+        patch("src.classifiers.keyword.get_settings", return_value=_make_settings()),
+        patch("src.classifiers.keyword.logger") as logger,
+    ):
+        assert await KeywordClassifier().classify([item]) == []
+    logger.warning.assert_called_once_with(
+        "keyword_fallback_dropped_items", below_min_relevance=1, kept=0
+    )
