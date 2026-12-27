@@ -29,7 +29,7 @@ _NO_VELOCITY_SOURCES = frozenset({"arxiv", "rss"})
 
 # Listed in HN_AUTHORITATIVE_DOMAINS, but anyone can publish on these and on their
 # subdomains, so the domain does not vouch for a story.
-_OPEN_PUBLISHING_DOMAINS = ("huggingface.co", "community.openai.com")
+_OPEN_PUBLISHING_DOMAINS = ("huggingface.co", "community.openai.com", "chat.openai.com")
 
 # Minimum age floor to avoid division by zero
 _MIN_AGE_HOURS = 1.0
@@ -131,7 +131,8 @@ class CompositeScorer:
 
     def _is_official_story(self, source: str, url: str) -> bool:
         """True for a Hacker News story linking to an official domain, whatever its lane."""
-        if source != "hackernews":
+        # Browsers read "\\" as "/", urlparse does not: they would disagree on the host.
+        if source != "hackernews" or "\\" in url:
             return False
         try:
             host = (urlparse(url).hostname or "").rstrip(".")

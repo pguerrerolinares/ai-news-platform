@@ -199,9 +199,13 @@ class TestCompositeScorer:
             "https://huggingface.co/someone/model",
             "https://discuss.huggingface.co/t/1",
             "https://community.openai.com/t/1",
+            "https://chat.openai.com/share/1",
             "https://notopenai.com/index/launch",
             "https://openai.com.evil.example/index/launch",
             "https://openai.com@evil.example/index/launch",
+            # Browsers read the backslash as a slash and go to evil.example
+            "https://evil.example\\@openai.com/index/launch",
+            "https://evil.example\\.openai.com/index/launch",
             "https://evil.example/?u=https://openai.com/",
             "https://[broken/",
             "",
@@ -213,6 +217,14 @@ class TestCompositeScorer:
         now = datetime.now(UTC)
         plain = self._story("https://example.com", 1, now)
         assert scorer.score(self._story(url, 1, now), now=now) == scorer.score(plain, now=now)
+
+    def test_official_domain_only_helps_hacker_news(self):
+        scorer = CompositeScorer()
+        now = datetime.now(UTC)
+        plain = self._make_item(source="reddit", score=1, published_at=now)
+        official = self._make_item(source="reddit", score=1, published_at=now)
+        official.item.url = "https://openai.com/index/launch"
+        assert scorer.score(official, now=now) == scorer.score(plain, now=now)
 
     def test_higher_relevance_boosts_score(self):
         """Higher relevance should produce higher composite score."""

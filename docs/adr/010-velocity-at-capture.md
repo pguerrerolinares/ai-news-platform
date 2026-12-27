@@ -25,8 +25,9 @@ At capture, the slowest of 227 items over 30 days had 0.55 points/hour.
   leading lane uses, matched by exact host or subdomain) get the higher of two scores: with velocity,
   and without it like RSS and arXiv. The domain vouches for them, so few points at capture must not
   sink them, and many points can still raise them. The lane that stored the story does not matter.
-- `huggingface.co` and `community.openai.com` are left out of that rule: anyone can publish there. In a sample of 400 items, 14 of
-  the 29 leading-lane stories were Hugging Face links, mostly community uploads.
+- `huggingface.co`, `community.openai.com` and `chat.openai.com` (shared chats) are left out of that
+  rule: anyone can publish there. In a sample of 400 items, 14 of the 29 leading-lane stories were
+  Hugging Face links, mostly community uploads.
 - `VELOCITY_THRESHOLD_REDDIT` follows Hacker News. Reddit is disabled, so there is nothing to measure.
 
 ### Amended the same day
@@ -46,7 +47,7 @@ points) would go from 0.936 to 0.904. Hence the higher of the two.
 
 ## Consequences
 
-- A Hacker News story with 1 point from any other domain, or from those two, loses almost the whole
+- A Hacker News story with 1 point from any other domain, or from those three, loses almost the whole
   velocity term. Its score is not refreshed, so it stays low even if it takes off later.
 - The rule looks at the domain, not at the page. Pricing, help, status, documentation and customer
   story pages on those domains get it too; the classifier decides whether they are news. Over 30 days
