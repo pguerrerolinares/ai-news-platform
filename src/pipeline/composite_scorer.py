@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
 from src.classifiers.base import ClassifiedItem
@@ -34,6 +34,21 @@ _OPEN_PUBLISHING_DOMAINS = ("huggingface.co", "community.openai.com", "chat.open
 # Minimum age floor to avoid division by zero
 _MIN_AGE_HOURS = 1.0
 _MIN_AGE_DAYS = _MIN_AGE_HOURS / 24.0
+
+
+# A page older than this when it was submitted to Hacker News is not news. Launches reach
+# Hacker News up to 9 days late; the next pages were 16 days old or more (ADR-011).
+_OLD_PAGE_AGE = timedelta(days=14)
+
+
+def _news_date(published_at: datetime | None, metadata: dict | None) -> datetime | None:
+    """Date that counts for recency: the linked page's if it was already old when submitted."""
+    page_date = (metadata or {}).get("page_published_at")
+    if published_at is None or page_date is None:
+        return published_at
+    page_published_at = datetime.fromisoformat(page_date)
+    is_old = published_at - page_published_at > _OLD_PAGE_AGE
+    return page_published_at if is_old else published_at
 
 
 def _is_on(host: str, domains: Iterable[str]) -> bool:
@@ -158,7 +173,7 @@ class CompositeScorer:
             now = datetime.now(UTC)
 
         relevance_norm = self._normalize_relevance(relevance)
-        recency = self._compute_recency(published_at, now)
+        recency = self._compute_recency(_news_date(published_at, metadata), now)
         topic_weight = TOPIC_WEIGHTS.get(topic, DEFAULT_TOPIC_WEIGHT)
         velocity = compute_velocity(
             source, score, source_created_at, published_at, metadata, captured_at or now

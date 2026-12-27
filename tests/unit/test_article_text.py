@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -157,3 +158,75 @@ async def test_text_is_storable_in_postgres():
     assert item.article_text is not None
     assert "\x00" not in item.article_text
     assert len(item.article_text) <= MAX_ARTICLE_CHARS
+
+
+def _dated_page(head: str = "", body: str = _BODY):
+    response = _page()
+    html = f"<html><head>{head}</head><body><article><p>{body}</p></article></body></html>"
+    return httpx.Response(200, headers=response.headers, request=response.request, text=html)
+
+
+_META = '<meta property="article:published_time" content="{}">'
+_JSON_LD = '<script type="application/ld+json">{{"datePublished": "{}"}}</script>'
+
+
+@pytest.mark.parametrize(
+    ("page", "expected"),
+    [
+        (_dated_page(_META.format("2023-03-14T07:00:00Z")), "2023-03-14T07:00:00+00:00"),
+        (_dated_page(_META.format("2023-03-14")), "2023-03-14T00:00:00+00:00"),
+        (_dated_page(_JSON_LD.format("2023-03-14T09:00:00+02:00")), "2023-03-14T07:00:00+00:00"),
+        # OpenAI: only inside the escaped JSON of the page
+        (
+            _dated_page(
+                r'<script>push("{\"publicationDateText\":\"March 14, 2023\"}")</script>'
+                '<time datetime="2026-12-22">Dec 22, 2026</time>'  # a related article
+            ),
+            "2023-03-14T00:00:00+00:00",
+        ),
+        # Several dates: the latest, so that a doubt never makes a page look old
+        (
+            _dated_page(_META.format("2023-03-14") + _JSON_LD.format("2026-12-21")),
+            "2026-12-21T00:00:00+00:00",
+        ),
+        # A page without readable text still has a date
+        (_dated_page(_META.format("2023-03-14"), body="short"), "2023-03-14T00:00:00+00:00"),
+    ],
+)
+async def test_page_date_goes_to_metadata_and_not_to_published_at(page, expected):
+    submitted = datetime(2026, 12, 11, tzinfo=UTC)
+    item = _item(published_at=submitted)
+    with _patch_get(return_value=page):
+        await fetch_article_texts([item])
+    assert item.metadata["page_published_at"] == expected
+    assert item.published_at == submitted
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "",
+        _JSON_LD.format("[launch date]"),
+        '<meta property="article:modified_time" content="2023-03-14">',
+        '<time datetime="2023-03-14">Mar 14, 2023</time>',
+    ],
+)
+async def test_page_without_a_reliable_date_is_logged_and_left_alone(head):
+    item = _item()
+    with (
+        _patch_get(return_value=_dated_page(head)),
+        patch.object(article_text, "logger") as logger,
+    ):
+        await fetch_article_texts([item])
+    assert "page_published_at" not in item.metadata
+    assert item.article_text is not None
+    assert any(call.args == ("article_date_not_found",) for call in logger.info.call_args_list)
+
+
+async def test_page_date_is_kept_for_the_next_poll():
+    with _patch_get(return_value=_dated_page(_META.format("2023-03-14"))) as get:
+        await fetch_article_texts([_item()])
+        again = _item()
+        await fetch_article_texts([again])
+    assert get.await_count == 1
+    assert again.metadata["page_published_at"] == "2023-03-14T00:00:00+00:00"
