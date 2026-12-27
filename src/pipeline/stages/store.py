@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select, text
@@ -21,6 +22,9 @@ _BATCH_COMMIT_SIZE = 25
 # Arbitrary fixed key: one embedding batch at a time across all pipeline processes.
 # Must differ from _MIGRATION_LOCK_KEY in alembic/env.py.
 _EMBED_LOCK_KEY = 8_675_310
+# Other runs wait on our locks during the provider call, so a hung provider must not hold them
+# for as long as the SDK allows (10 min per attempt). A batch is at most 5 sequential requests.
+_EMBED_TIMEOUT_SECONDS = 120
 _embed_service: EmbeddingService | None = None
 
 
@@ -256,7 +260,8 @@ async def embed_new_items_with_status(
 
     try:
         texts = [embed_service.prepare_text(item.title, item.summary) for item in items]
-        embeddings = await embed_service.embed_batch(texts)
+        async with asyncio.timeout(_EMBED_TIMEOUT_SECONDS):
+            embeddings = await embed_service.embed_batch(texts)
 
         rows = [
             {"item_id": item.id, "model": model_name, "embedding": embedding}
@@ -274,6 +279,6 @@ async def embed_new_items_with_status(
 
     except Exception as exc:
         embedding_failures_total.inc()
-        logger.error("embed_items_failed", error=str(exc), item_count=len(items))
+        logger.error("embed_items_failed", error=str(exc) or repr(exc), item_count=len(items))
         await session.rollback()
         return 0, True

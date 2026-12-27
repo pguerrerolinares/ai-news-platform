@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -181,6 +182,32 @@ class TestEmbedNewItemsWithStatus:
             count, failed = await embed_new_items_with_status(session, mock_embed_service)
 
         assert (count, failed) == (0, True)
+        session.rollback.assert_called_once()
+
+    async def test_hung_provider_fails_the_batch_and_releases_the_locks(self):
+        """#19: other runs wait on this one's locks while the provider answers."""
+
+        async def hang(_texts: list[str]) -> None:
+            await asyncio.Event().wait()
+
+        session = _make_session()
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [_make_item()]
+        session.execute.return_value = mock_result
+
+        mock_embed_service = _make_embed_service()
+        mock_embed_service.prepare_text.return_value = "Title"
+        mock_embed_service.embed_batch.side_effect = hang
+
+        with (
+            patch("src.pipeline.stages.store.get_settings", return_value=_mock_settings()),
+            patch("src.pipeline.stages.store._EMBED_TIMEOUT_SECONDS", 0.01),
+        ):
+            result = await asyncio.wait_for(
+                embed_new_items_with_status(session, mock_embed_service), timeout=5
+            )
+
+        assert result == (0, True)
         session.rollback.assert_called_once()
 
     async def test_embed_new_items_wrapper_keeps_int_return_type(self):
