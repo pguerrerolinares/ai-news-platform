@@ -36,8 +36,8 @@ _MIN_AGE_HOURS = 1.0
 _MIN_AGE_DAYS = _MIN_AGE_HOURS / 24.0
 
 
-# A page older than this when it was submitted to Hacker News is not news. Launches reach
-# Hacker News up to 9 days late; the next pages were 16 days old or more (ADR-011).
+# A page older than this when it was submitted to Hacker News is not news. In a 30-day sample
+# launches arrived up to 9 days late, and the next pages were 16 days old or more (ADR-011).
 _OLD_PAGE_AGE = timedelta(days=14)
 
 

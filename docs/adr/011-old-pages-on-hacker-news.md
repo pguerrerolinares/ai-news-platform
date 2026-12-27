@@ -21,7 +21,9 @@ from March 2023) was submitted on 2026-12-11 with 1 point and ranked second over
   velocity, the date filters, the order of the lists and story grouping (ADR-009) depend on it.
 - `CompositeScorer` computes recency from the page date when the page was more than 14 days old at
   submission. That gives zero recency. Nothing else changes, and the item is not dropped.
-- No date, no change: the story scores as before and `article_date_not_found` is logged.
+- No date, no change: the story scores as before and `article_date_not_found` is logged
+  (`article_fetch_failed` if the page could not be downloaded). Dates before 1995 count as no date: they
+  are placeholders such as 1970-01-01.
 
 ## Measurement
 
@@ -39,9 +41,13 @@ Hacker News stories of 30 days (2026-11-26 to 2026-12-26), pages downloaded once
 ## Consequences
 
 - Old pages without a readable date still count as new.
-- A story stored before this change has no page date, so a rescore does not move it.
-- If a story is stored again after a restart and its page cannot be read that time, the upsert keeps the
-  higher score, without the penalty.
+- The date is stored with the row and never updated: the upsert does not touch `metadata`. A story stored
+  before this change, or whose page could not be read that time, has no page date and a rescore does not
+  move it.
+- If a story with a page date is stored again after a restart and its page cannot be read then, the upsert
+  keeps the higher score, without the penalty. `/latest` and the next rescore apply it again.
+- A page that declares only the dates of nested or related items would take the latest of those. None was
+  seen in the sample.
 - A page rewritten in place with its first date (a changelog, a model page) counts as old.
 - `publicationDateText` is an internal field of OpenAI's site. If it disappears, those pages go back to
   counting as new, and `with_date` in `article_fetch_complete` drops.

@@ -34,6 +34,7 @@ _HN_PREFIXES = ("https://news.ycombinator.com/", "http://news.ycombinator.com/")
 _JSON_LD_DATE = re.compile(r'"datePublished"\s*:\s*"([^"]+)"')
 # OpenAI declares neither of the standard ones, only this field in the page's escaped JSON.
 _OPENAI_DATE = re.compile(rb'publicationDateText\\*":\s*\\*"([A-Z][a-z]+ \d{1,2}, \d{4})')
+_FIRST_WEB_YEAR = 1995
 
 
 class _Page(NamedTuple):
@@ -59,14 +60,19 @@ def _readable_text(raw_html: str | bytes) -> str:
 
 
 def _parse_date(value: str) -> datetime | None:
-    """Parse an ISO 8601 or "March 14, 2023" date; UTC if it has no timezone."""
+    """Parse an ISO 8601 or "March 14, 2023" date; UTC if it has no timezone.
+
+    None if it is not a date or it is a placeholder such as 1970-01-01 or 0001-01-01.
+    """
     try:
         if value[:1].isalpha():
-            return datetime.strptime(f"{value} +0000", "%B %d, %Y %z")
-        parsed = datetime.fromisoformat(value.strip())
-        return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
+            parsed = datetime.strptime(f"{value} +0000", "%B %d, %Y %z")
+        else:
+            parsed = datetime.fromisoformat(value.strip())
+        parsed = (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
     except (ValueError, OverflowError):
         return None
+    return parsed if parsed.year >= _FIRST_WEB_YEAR else None
 
 
 def _publication_date(raw_html: bytes) -> datetime | None:

@@ -207,6 +207,8 @@ async def test_page_date_goes_to_metadata_and_not_to_published_at(page, expected
     [
         "",
         _JSON_LD.format("[launch date]"),
+        _META.format("1970-01-01T00:00:00Z"),  # CMS placeholders for "no date"
+        _META.format("0001-01-01T00:00:00Z"),
         '<meta property="article:modified_time" content="2023-03-14">',
         '<time datetime="2023-03-14">Mar 14, 2023</time>',
     ],
@@ -230,3 +232,14 @@ async def test_page_date_is_kept_for_the_next_poll():
         await fetch_article_texts([again])
     assert get.await_count == 1
     assert again.metadata["page_published_at"] == "2023-03-14T00:00:00+00:00"
+
+
+async def test_failure_reading_the_date_does_not_cost_the_text():
+    item = _item()
+    with (
+        _patch_get(return_value=_page()),
+        patch.object(article_text, "_publication_date", side_effect=RuntimeError("boom")),
+    ):
+        await fetch_article_texts([item])
+    assert item.article_text is not None
+    assert "page_published_at" not in item.metadata
