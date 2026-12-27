@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select, text
@@ -18,6 +19,10 @@ from src.rag.embeddings import EmbeddingService
 logger = get_logger(__name__)
 
 _BATCH_COMMIT_SIZE = 25
+# The batch's rows stay locked during the provider call, and store_classified_items waits to
+# update them, so a hung provider must not hold them for as long as the SDK allows (10 min per
+# attempt). A batch is at most 5 sequential requests.
+_EMBED_TIMEOUT_SECONDS = 120
 _embed_service: EmbeddingService | None = None
 
 
@@ -214,6 +219,12 @@ async def embed_new_items_with_status(
     ``failed`` is True only in the second case. The stale-item requery
     below (outer join + limit 500) already retries a failed batch on the
     next pipeline run; this function only adds the missing signal.
+
+    Concurrent calls split the pending items (#19): each one locks the rows
+    it selects and skips the ones another run holds. Skipped items are
+    embedded by the run that holds them, or by a later run if that fails.
+    A text can still be sent twice if another run commits while this SELECT
+    is running; ON CONFLICT DO NOTHING drops the duplicate.
     """
     settings = get_settings()
 
@@ -230,6 +241,10 @@ async def embed_new_items_with_status(
         )
         .where(ItemEmbedding.item_id.is_(None))
         .limit(500)
+        # FOR NO KEY UPDATE SKIP LOCKED: claims the rows against other runs
+        # and skips the ones store_classified_items is updating, so the
+        # INSERT's foreign key check never waits for it (deadlock).
+        .with_for_update(key_share=True, skip_locked=True, of=NewsItem)
     )
     result = await session.execute(stmt)
     items = list(result.scalars().all())
@@ -240,7 +255,8 @@ async def embed_new_items_with_status(
 
     try:
         texts = [embed_service.prepare_text(item.title, item.summary) for item in items]
-        embeddings = await embed_service.embed_batch(texts)
+        async with asyncio.timeout(_EMBED_TIMEOUT_SECONDS):
+            embeddings = await embed_service.embed_batch(texts)
 
         rows = [
             {"item_id": item.id, "model": model_name, "embedding": embedding}
@@ -258,6 +274,6 @@ async def embed_new_items_with_status(
 
     except Exception as exc:
         embedding_failures_total.inc()
-        logger.error("embed_items_failed", error=str(exc), item_count=len(items))
+        logger.error("embed_items_failed", error=str(exc) or repr(exc), item_count=len(items))
         await session.rollback()
         return 0, True
