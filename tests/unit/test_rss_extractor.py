@@ -470,6 +470,43 @@ class TestExtract:
         assert result[0].published_at is None
 
     @respx.mock
+    async def test_future_date_is_not_taken_as_freshly_published(self):
+        """A date ahead of now is no date: `updated` if it is usable, else none."""
+        now = datetime.now(tz=UTC).replace(microsecond=0)
+        # feedparser rolls an impossible date over instead of rejecting it
+        impossible = f"{now.year + 1}-13-45T99:00:00Z"
+        next_month = (now + timedelta(days=30)).isoformat()
+        clock_ahead = now + timedelta(minutes=10)
+        two_hours_ago = now - timedelta(hours=2)
+        old = now - timedelta(hours=72)
+        entries = [
+            ("next-month", next_month, next_month),
+            ("impossible", impossible, impossible),
+            ("clock-ahead", clock_ahead.isoformat(), clock_ahead.isoformat()),
+            ("updated-recently", next_month, two_hours_ago.isoformat()),
+            ("updated-long-ago", next_month, old.isoformat()),
+        ]
+        feed_xml = '<feed xmlns="http://www.w3.org/2005/Atom"><title>Blog</title>'
+        for slug, published, updated in entries:
+            feed_xml += (
+                f'<entry><title>{slug}</title><link href="https://example.com/{slug}"/>'
+                f"<published>{published}</published><updated>{updated}</updated></entry>"
+            )
+        respx.get(FEED_URL_OPENAI_PINNED).mock(
+            return_value=httpx.Response(200, text=feed_xml + "</feed>"),
+        )
+
+        with patch("src.extractors.rss.get_settings", return_value=_mock_settings()):
+            result = await RSSExtractor().extract()
+
+        assert [(item.title, item.published_at) for item in result] == [
+            ("clock-ahead", clock_ahead),
+            ("updated-recently", two_hours_ago),
+            ("next-month", None),
+            ("impossible", None),
+        ]
+
+    @respx.mock
     async def test_published_date_does_not_depend_on_local_timezone(self, monkeypatch):
         """feedparser dates are UTC, whatever zone the process runs in."""
         published = (datetime.now(tz=UTC) - timedelta(hours=47)).replace(microsecond=0)
