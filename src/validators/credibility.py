@@ -135,6 +135,15 @@ def _tokens_similar(tokens_a: set[str], tokens_b: set[str]) -> bool:
     return len(tokens_a & tokens_b) / len(tokens_a | tokens_b) >= _JACCARD_THRESHOLD
 
 
+def _log_identity(item: ClassifiedItem) -> dict[str, str | None]:
+    """Log fields that join a decision with its ``news_items`` row."""
+    return {
+        "title": item.item.title,
+        "content_hash": item.item.content_hash,
+        "url_hash": item.item.url_hash,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Credibility Validator
 # ---------------------------------------------------------------------------
@@ -204,7 +213,7 @@ class CredibilityValidator(BaseValidator):
 
         logger.debug(
             "item_validated",
-            title=item.item.title[:60],
+            **_log_identity(item),
             source=item.item.source,
             credibility=item.credibility_score,
         )
@@ -223,9 +232,9 @@ class CredibilityValidator(BaseValidator):
         for item in items:
             # Rule 1: credibility threshold
             if (item.credibility_score or 0.0) < 0.3:
-                logger.debug(
+                logger.info(
                     "item_filtered_low_credibility",
-                    title=item.item.title[:60],
+                    **_log_identity(item),
                     credibility=item.credibility_score,
                 )
                 continue
@@ -239,9 +248,9 @@ class CredibilityValidator(BaseValidator):
             if source in ("hackernews", "reddit") and not is_leading:
                 item_score = item.item.score or 0
                 if item_score < 5:
-                    logger.debug(
+                    logger.info(
                         "item_filtered_low_engagement",
-                        title=item.item.title[:60],
+                        **_log_identity(item),
                         source=source,
                         score=item_score,
                     )
@@ -251,9 +260,9 @@ class CredibilityValidator(BaseValidator):
             # pre-tokenized accepted set (avoids re-tokenizing accepted items).
             candidate_tokens = _item_tokens(item)
             if any(_tokens_similar(candidate_tokens, t) for t in accepted_tokens):
-                logger.debug(
+                logger.info(
                     "item_filtered_duplicate",
-                    title=item.item.title[:60],
+                    **_log_identity(item),
                 )
                 continue
 
