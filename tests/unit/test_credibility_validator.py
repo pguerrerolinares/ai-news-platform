@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+import structlog
+
 from src.classifiers.base import ClassifiedItem
 from src.core.config import Settings
 from src.validators.credibility import (
@@ -480,6 +483,36 @@ class TestNoiseFiltering:
         items[0].credibility_score = 0.5
         result = validator._filter_noise(items)
         assert len(result) == 1
+
+    @pytest.mark.parametrize(
+        ("event", "source", "score", "credibility"),
+        [
+            ("item_filtered_low_credibility", "rss", 100, 0.2),
+            ("item_filtered_low_engagement", "hackernews", 2, 0.5),
+            ("item_filtered_duplicate", "rss", 100, 0.7),
+        ],
+    )
+    def test_rejection_log_can_be_joined_with_news_items(self, event, source, score, credibility):
+        """Titles sharing a 60-char prefix stay distinguishable, at the default log level."""
+        title = "Benchmarking quantized transformer inference on commodity laptops: part two"
+        kept = make_classified_item(item=make_extracted_item(title=title, source="rss"))
+        kept.credibility_score = 0.7
+        rejected = make_classified_item(
+            item=make_extracted_item(
+                title=title, source=source, score=score, url="https://example.com/other"
+            )
+        )
+        rejected.credibility_score = credibility
+
+        with structlog.testing.capture_logs() as logs:
+            CredibilityValidator()._filter_noise([kept, rejected])
+
+        [entry] = [e for e in logs if e["event"].startswith("item_filtered")]
+        assert entry["event"] == event
+        assert entry["log_level"] == "info"
+        assert entry["title"] == title
+        assert entry["content_hash"] == rejected.item.content_hash
+        assert entry["url_hash"] == rejected.item.url_hash
 
 
 # ---------------------------------------------------------------------------

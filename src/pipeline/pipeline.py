@@ -144,7 +144,9 @@ async def run_pipeline(
                 logger.warning(
                     "item_validation_failed",
                     errors=errors,
-                    title=item.title[:80] if item.title else None,
+                    title=item.title,
+                    content_hash=item.content_hash,
+                    url_hash=item.url_hash,
                 )
             else:
                 valid_items.append(item)
