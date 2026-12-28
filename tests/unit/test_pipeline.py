@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.classifiers.base import ClassifiedItem
-from src.core.metrics import pipeline_runs_total
+from src.core.metrics import pipeline_duration_seconds, pipeline_runs_total
 from src.extractors.arxiv import ArxivExtractor
 from src.extractors.base import ExtractedItem
 from src.extractors.hackernews import HackerNewsExtractor
@@ -518,6 +518,41 @@ class TestRunPipelineExceptionPath:
             await run_pipeline(session)
 
         assert error_runs._value.get() == before + 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("items", [[], [_make_extracted_item()]], ids=["empty", "success"])
+    @pytest.mark.parametrize(
+        ("commit_error", "counted_as"),
+        [(RuntimeError("db down"), "error"), (asyncio.CancelledError(), "interrupted")],
+        ids=["db-error", "cancelled"],
+    )
+    async def test_run_whose_final_commit_fails_is_counted_once(
+        self, items, commit_error, counted_as
+    ):
+        """#38: the outcome is only counted once its PipelineRun is committed."""
+
+        def counts() -> dict[str, float]:
+            statuses = ("success", "degraded", "empty", "error", "interrupted")
+            return {s: pipeline_runs_total.labels(status=s)._value.get() for s in statuses}
+
+        settings = _mock_settings(enabled_sources="hackernews", anthropic_api_key="")
+        session = _mock_session()
+        session.commit.side_effect = [commit_error, None]
+        before = counts()
+        duration_before = pipeline_duration_seconds._sum.get()
+
+        with (
+            _patched_pipeline(settings, items, []),
+            patch("src.pipeline.pipeline.store_classified_items", AsyncMock(return_value=0)),
+            patch("src.pipeline.pipeline.save_briefing", AsyncMock()),
+            patch("src.pipeline.pipeline._persist_interrupted_run", AsyncMock()),
+            pytest.raises(type(commit_error)),
+        ):
+            await run_pipeline(session)
+
+        after = counts()
+        assert {s: after[s] - before[s] for s in after if after[s] != before[s]} == {counted_as: 1}
+        assert pipeline_duration_seconds._sum.get() == duration_before
 
     @pytest.mark.asyncio
     async def test_rolls_back_before_persisting_error_run(self):
