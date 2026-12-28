@@ -555,6 +555,27 @@ class TestRunPipelineExceptionPath:
         assert pipeline_duration_seconds._sum.get() == duration_before
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("items", "status", "observed"),
+        [([], "empty", 0), ([_make_extracted_item()], "success", 1)],
+        ids=["empty", "success"],
+    )
+    async def test_committed_run_is_counted(self, items, status, observed):
+        """#38: moving the metrics after the commit must not lose them."""
+        settings = _mock_settings(enabled_sources="hackernews", anthropic_api_key="")
+        runs = pipeline_runs_total.labels(status=status)
+        before = runs._value.get()
+
+        with (
+            _patched_pipeline(settings, items, []),
+            patch("src.pipeline.pipeline.pipeline_duration_seconds") as duration,
+        ):
+            await run_pipeline(_mock_session())
+
+        assert runs._value.get() == before + 1
+        assert duration.observe.call_count == observed
+
+    @pytest.mark.asyncio
     async def test_rolls_back_before_persisting_error_run(self):
         """#4: an IntegrityError (e.g. from the old save_briefing race)
         leaves the session's transaction aborted. Without a rollback first,
