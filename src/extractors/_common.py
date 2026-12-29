@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from calendar import timegm
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import feedparser
@@ -15,6 +15,9 @@ if TYPE_CHECKING:
     import structlog
 
     from src.extractors.base import ExtractedItem
+
+# How far ahead of ours a publisher's clock may run before its date is not believed.
+_CLOCK_SKEW = timedelta(hours=1)
 
 
 def record_extraction(
@@ -47,12 +50,19 @@ async def parse_feed(body: str) -> feedparser.FeedParserDict:
 
 
 def parse_feed_date(entry: Any) -> datetime | None:
-    """Return a feedparser entry's published date, falling back to its updated date."""
+    """Return a feedparser entry's published date, falling back to its updated date.
+
+    A future date counts as unreadable: feedparser rolls some invalid dates over
+    (2026-13-45 comes out as 2027-01-01), and it would rank as the newest item.
+    """
+    latest = datetime.now(tz=UTC) + _CLOCK_SKEW
     for field in ("published_parsed", "updated_parsed"):
         parsed = getattr(entry, field, None)
         if parsed:
             try:
-                return datetime.fromtimestamp(timegm(parsed), tz=UTC)
+                date = datetime.fromtimestamp(timegm(parsed), tz=UTC)
             except (ValueError, OverflowError, OSError):
-                pass
+                continue
+            if date <= latest:
+                return date
     return None
