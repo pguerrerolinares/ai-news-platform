@@ -120,9 +120,9 @@ async def run_pipeline(
 
         if not all_items:
             logger.warning("pipeline_no_items")
-            pipeline_runs_total.labels(status="empty").inc()
             session.add(build_run("empty", elapsed()))
             await session.commit()
+            pipeline_runs_total.labels(status="empty").inc()
             return False
 
         # 2. Dedup
@@ -203,8 +203,6 @@ async def run_pipeline(
         # `pipeline_runs` audit trail can tell "healthy" apart from
         # "items saved, embeddings need attention" (#9).
         final_status = "degraded" if embed_failed else "success"
-        pipeline_runs_total.labels(status=final_status).inc()
-        pipeline_duration_seconds.observe(duration)
 
         logger.info(
             "pipeline_complete",
@@ -230,6 +228,10 @@ async def run_pipeline(
             )
         )
         await session.commit()
+
+        # Only after the commit: if it fails, the handlers below count this run (#38).
+        pipeline_runs_total.labels(status=final_status).inc()
+        pipeline_duration_seconds.observe(duration)
 
         return True
 
