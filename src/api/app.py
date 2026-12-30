@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import ClassVar
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from prometheus_client import generate_latest
@@ -17,7 +17,12 @@ from sqlalchemy import text
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from src.api.errors import APIError, api_error_handler, http_exception_handler
+from src.api.errors import (
+    APIError,
+    api_error_handler,
+    http_exception_handler,
+    reject_null_bytes,
+)
 from src.api.ratelimit import get_client_ip
 from src.api.routes.admin import router as admin_router
 from src.api.routes.auth import router as auth_router
@@ -208,6 +213,7 @@ app = FastAPI(
     description="AI News aggregation, classification, and search API",
     version="0.1.0",
     lifespan=lifespan,
+    dependencies=[Depends(reject_null_bytes)],
     docs_url="/api/docs" if settings.debug else None,
     redoc_url=None,
 )

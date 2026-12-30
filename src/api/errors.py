@@ -14,6 +14,18 @@ class APIError(HTTPException):
         super().__init__(status_code=status_code, detail=message)
 
 
+def check_null_byte(name: str, value: str | None) -> None:
+    """Reject a text value with a null byte, which PostgreSQL does not accept, with a 422."""
+    if value is not None and "\x00" in value:
+        raise APIError(422, "VALIDATION_ERROR", f"{name} must not contain null bytes")
+
+
+async def reject_null_bytes(request: Request) -> None:
+    """App-wide dependency: apply ``check_null_byte`` to every query parameter."""
+    for name, value in request.query_params.multi_items():
+        check_null_byte(name, value)
+
+
 async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
     """Handle APIError exceptions with standardized format."""
     return JSONResponse(
