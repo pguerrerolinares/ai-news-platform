@@ -6,6 +6,9 @@ from collections.abc import AsyncIterator
 
 import pytest
 from httpx import AsyncClient
+from starlette.types import Message, Receive, Scope, Send
+
+from src.api.app import BodySizeLimitMiddleware
 
 pytestmark = [pytest.mark.security, pytest.mark.asyncio(loop_scope="session")]
 
@@ -88,3 +91,23 @@ class TestBodySizeLimit:
         assert resp.status_code == 200
         assert resp.text == "data: ok\n\n"
         assert questions == ["what is new?"]
+
+    async def test_disconnect_mid_body_reaches_the_app(self):
+        """A client that leaves mid-body must not keep the middleware reading forever."""
+        incoming: list[Message] = [
+            {"type": "http.request", "body": b"abc", "more_body": True},
+            {"type": "http.disconnect"},
+        ]
+        seen: list[Message] = []
+
+        async def receive() -> Message:
+            return incoming.pop(0)  # IndexError if read past the disconnect
+
+        async def send(message: Message) -> None:
+            raise AssertionError(message)
+
+        async def inner(scope: Scope, receive: Receive, send: Send) -> None:
+            seen.append(await receive())
+
+        await BodySizeLimitMiddleware(inner)({"type": "http", "headers": []}, receive, send)
+        assert seen == [{"type": "http.disconnect"}]
