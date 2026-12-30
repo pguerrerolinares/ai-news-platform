@@ -29,7 +29,13 @@ def day_start(d: date) -> datetime:
 
 
 def day_end_exclusive(d: date) -> datetime:
-    """Return midnight UTC of the day after *d* (exclusive range end)."""
+    """Return midnight UTC of the day after *d* (exclusive range end).
+
+    ``date.max`` has no following day: it returns ``datetime.max``, which asyncpg sends
+    as ``infinity``, i.e. no upper bound.
+    """
+    if d == date.max:
+        return datetime.max.replace(tzinfo=UTC)
     return day_start(d + timedelta(days=1))
 
 

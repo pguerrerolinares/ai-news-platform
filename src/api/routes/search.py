@@ -14,7 +14,7 @@ from datetime import date
 from functools import lru_cache
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from slowapi import Limiter
 from sqlalchemy import Select, Text, cast, func, select
 from sqlalchemy.dialects.postgresql import TSQUERY
@@ -23,7 +23,7 @@ from sqlalchemy.orm import defer
 
 from src.api.auth import UserClaims, require_auth_or_guest
 from src.api.errors import APIError
-from src.api.pagination import fetch_page, filter_items
+from src.api.pagination import check_date_range, fetch_page, filter_items
 from src.api.ratelimit import get_client_ip
 from src.api.schemas import ErrorWrapper, NewsItemResponse
 from src.core.database import get_session
@@ -39,15 +39,6 @@ limiter = Limiter(key_func=get_client_ip)
 @lru_cache
 def _get_retriever() -> Retriever:
     return Retriever()
-
-
-def _check_date_range(date_from: date | None, date_to: date | None) -> None:
-    """Reject an inverted date range with an actionable 422 (never an empty list)."""
-    if date_from is not None and date_to is not None and date_from > date_to:
-        raise HTTPException(
-            status_code=422,
-            detail=f"date_from ({date_from}) must not be after date_to ({date_to})",
-        )
 
 
 # Lexemes of 3+ chars become prefix matches ('agent' -> 'agent':*, so "AI Agents"
@@ -116,7 +107,6 @@ async def search_items(
     (ADR-005). Results are ranked by relevance and can be filtered by topic
     and date range.
     """
-    _check_date_range(date_from, date_to)
     query = _build_search_query(q, topic, date_from, date_to, source)
 
     if sort_by == "date":
@@ -167,7 +157,7 @@ async def semantic_search_items(
     ``embedding_api_key`` not configured) — fails loud for every caller (web and
     MCP alike), never a silent empty list (decision: Paul).
     """
-    _check_date_range(date_from, date_to)
+    check_date_range(date_from, date_to)
     retriever = _get_retriever()
     recency_kwargs = {} if recent_first else {"recency_days": None}
     try:
