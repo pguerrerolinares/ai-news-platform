@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from fastapi import HTTPException
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
@@ -19,6 +20,15 @@ def set_total_count_header(response: Response, count: int) -> None:
     response.headers["X-Total-Count"] = str(count)
 
 
+def check_date_range(date_from: date | None, date_to: date | None) -> None:
+    """Reject an inverted date range with an actionable 422 (never an empty list)."""
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(
+            status_code=422,
+            detail=f"date_from ({date_from}) must not be after date_to ({date_to})",
+        )
+
+
 def filter_items(
     query: Select[Any],
     *,
@@ -27,7 +37,11 @@ def filter_items(
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> Select[Any]:
-    """Apply the common optional item filters (dates inclusive); empty values are ignored."""
+    """Apply the common optional item filters (dates inclusive); empty values are ignored.
+
+    An inverted date range raises a 422.
+    """
+    check_date_range(date_from, date_to)
     if topic:
         query = query.where(NewsItem.topic == topic)
     if source:

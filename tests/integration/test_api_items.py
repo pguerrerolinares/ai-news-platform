@@ -86,6 +86,34 @@ class TestListItems:
         assert len(data) == 1
         assert data[0]["title"] == "Recent"
 
+    async def test_max_date_is_an_open_upper_bound(self, client, db_session, auth_headers):
+        """date_to=9999-12-31 has no following day; it must include everything, not overflow."""
+        last_instant = datetime.max.replace(microsecond=0, tzinfo=UTC)
+        await seed_news_item(db_session, title="Recent", published_at=datetime.now(tz=UTC))
+        await seed_news_item(db_session, title="Last day", published_at=last_instant)
+
+        listed = await client.get("/api/items?date_to=9999-12-31", headers=auth_headers)
+        by_date = await client.get("/api/items/by-date/9999-12-31", headers=auth_headers)
+
+        assert listed.status_code == 200
+        assert {item["title"] for item in listed.json()} == {"Recent", "Last day"}
+        assert by_date.status_code == 200
+        assert [item["title"] for item in by_date.json()] == ["Last day"]
+
+    @pytest.mark.parametrize("path", ["/api/items", "/api/items/count"])
+    async def test_inverted_date_range_returns_422(self, client, auth_headers, path):
+        """An inverted range is an actionable 422, as in /api/search, not an empty result."""
+        resp = await client.get(
+            path,
+            params={"date_from": "2026-06-30", "date_to": "2026-01-01"},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 422
+        message = resp.json()["error"]["message"]
+        assert "2026-06-30" in message
+        assert "2026-01-01" in message
+
     async def test_pagination(self, client, db_session, auth_headers):
         """limit and offset paginate correctly."""
         now = datetime.now(tz=UTC)

@@ -193,8 +193,8 @@ ai-news-platform/
 | GET | /health | No | Health check (200/503) |
 | GET | /metrics | No | Prometheus (not routed by the public nginx) |
 | POST | /api/auth/guest | No | Get guest token (read-only, 24h TTL, 10/min) |
-| GET | /api/items | Guest/JWT | List items (filters: source, topic, date, limit, offset) |
-| GET | /api/items/count | Guest/JWT | Count matching items |
+| GET | /api/items | Guest/JWT | List items (filters: source, topic, date_from, date_to, trending, limit, offset; `date_from > date_to` → 422) |
+| GET | /api/items/count | Guest/JWT | Count matching items (filters: source, topic, date_from, date_to; `date_from > date_to` → 422) |
 | GET | /api/items/latest | Guest/JWT | Latest items (sort=relevance uses FeedBuilder with time filter + live rescore + MMR, sort=recent is chronological with 48h window) |
 | GET | /api/items/today | Guest/JWT | Today's items by effective date |
 | GET | /api/items/by-date/{date} | Guest/JWT | Items for specific date |
