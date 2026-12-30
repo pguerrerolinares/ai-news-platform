@@ -9,7 +9,7 @@ from typing import ClassVar
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from prometheus_client import generate_latest
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -30,7 +30,7 @@ from src.api.routes.stats import router as stats_router
 from src.api.routes.topics import router as topics_router
 from src.core.config import Settings, get_settings
 from src.core.database import close_db, get_engine, init_db
-from src.core.logging import get_logger, set_correlation_id, setup_logging
+from src.core.logging import correlation_id_var, get_logger, set_correlation_id, setup_logging
 from src.core.metrics import api_request_duration_seconds, api_requests_total
 
 logger = get_logger(__name__)
@@ -97,6 +97,16 @@ class BodySizeLimitMiddleware:
             return
 
         await self.app(scope, receive, send)
+
+
+async def _unhandled_exception_handler(request: Request, exc: Exception) -> ASGIApp:
+    """Build the 500 for an unhandled exception, with the headers the middlewares cannot add.
+
+    Starlette sends it from ServerErrorMiddleware, which always wraps every middleware
+    registered on the app, so the response is wrapped here instead.
+    """
+    headers = {"X-Correlation-ID": correlation_id_var.get()}
+    return SecurityHeadersMiddleware(PlainTextResponse("Internal Server Error", 500, headers))
 
 
 def _validate_production_settings(settings: Settings) -> None:
@@ -174,8 +184,6 @@ app = FastAPI(
     redoc_url=None,
 )
 
-# Security headers (must wrap CORS so headers appear on preflight too)
-app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(BodySizeLimitMiddleware)
 
 # CORS
@@ -194,6 +202,7 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_exception_handler(APIError, api_error_handler)  # type: ignore[arg-type]
 app.add_exception_handler(HTTPException, http_exception_handler)  # type: ignore[arg-type]
+app.add_exception_handler(Exception, _unhandled_exception_handler)  # type: ignore[arg-type]
 
 # Register route modules
 app.include_router(auth_router)
@@ -237,6 +246,11 @@ async def metrics_middleware(request: Request, call_next: RequestResponseEndpoin
 
     response.headers["X-Correlation-ID"] = cid
     return response
+
+
+# Added last: the last middleware added is the outermost, so it also covers the responses
+# that BodySizeLimitMiddleware (413) and CORSMiddleware (preflight) write themselves.
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.get("/health")
