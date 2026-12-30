@@ -202,7 +202,7 @@ Nothing currently issues non-guest tokens, so `/api/chat` is not reachable from 
 - **Auth**: guest JWTs (read-only, 24h TTL). Read endpoints use `require_auth_or_guest`; chat uses `require_auth`, which rejects guests
 - **SSRF**: All external URL fetches check for private IP ranges
 - **Headers**: X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy, HSTS
-- **Body limit**: 1MB max request body (ASGI middleware)
+- **Body limit**: 1MB max request body (ASGI middleware), counted on the received bytes when there is no `Content-Length`
 - **Rate limiting**: slowapi per client IP, 10-30 req/min depending on the route; Traefik also limits `/ai-news/mcp`
 - **Scanner blocking**: Nginx returns 444 (connection drop) for wp-admin, phpMyAdmin, .env, .git probes
 - **Secrets**: `.env` file, never committed, `JWT_SECRET` validated at startup (fail-fast on insecure defaults)

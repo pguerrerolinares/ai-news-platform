@@ -85,18 +85,46 @@ class BodySizeLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # Check Content-Length header if present
+        # A declared Content-Length is rejected without reading the body
         headers = dict(scope.get("headers", []))
         content_length = headers.get(b"content-length")
         if content_length and int(content_length) > _MAX_BODY_SIZE:
-            response = JSONResponse(
-                status_code=413,
-                content={"error": {"code": "BODY_TOO_LARGE", "message": "Request body too large"}},
-            )
-            await response(scope, receive, send)
+            await self._reject(scope, receive, send)
             return
 
-        await self.app(scope, receive, send)
+        # A chunked body declares no size, so count what arrives. It is read before calling the
+        # app because a route that ignores its body would otherwise never reach the limit.
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                break  # client disconnected: the app gets that message
+            body += message.get("body", b"")
+            if len(body) > _MAX_BODY_SIZE:
+                await self._reject(scope, receive, send)
+                return
+            if not message.get("more_body", False):
+                message = {"type": "http.request", "body": bytes(body), "more_body": False}
+                break
+
+        first: Message | None = message
+
+        async def _replay() -> Message:
+            nonlocal first
+            if first is None:
+                return await receive()
+            replayed, first = first, None
+            return replayed
+
+        await self.app(scope, _replay, send)
+
+    @staticmethod
+    async def _reject(scope: Scope, receive: Receive, send: Send) -> None:
+        response = JSONResponse(
+            status_code=413,
+            content={"error": {"code": "BODY_TOO_LARGE", "message": "Request body too large"}},
+        )
+        await response(scope, receive, send)
 
 
 def _validate_production_settings(settings: Settings) -> None:
