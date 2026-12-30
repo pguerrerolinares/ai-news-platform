@@ -102,6 +102,8 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=500)
     parser.add_argument("--source", help="Only items of this source, e.g. hackernews")
     args = parser.parse_args()
+    if args.batch_size < 1:
+        parser.error("--batch-size must be at least 1")
     asyncio.run(rescore_all(dry_run=args.dry_run, batch_size=args.batch_size, source=args.source))
 
 
