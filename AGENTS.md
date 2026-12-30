@@ -216,7 +216,7 @@ ai-news-platform/
 | GET | /api/admin/health | Guest/JWT | Health alerts derived from `pipeline_runs`, source freshness and config (rules in `src/pipeline/health_rules.py`); generic messages, no setting values leak |
 
 Pagination: all paginated endpoints return `X-Total-Count` header (in `/api/items/top` and `/api/briefings/{date}` it counts items, not stories).
-Errors: `{"error": {"code": "UPPER_SNAKE_CASE", "message": "..."}}`.
+Errors: `{"error": {"code": "UPPER_SNAKE_CASE", "message": "..."}}`. A null byte in any query parameter, or in the chat `question`/`topic`, → 422 `VALIDATION_ERROR` (`reject_null_bytes` / `check_null_byte` in `src/api/errors.py`).
 Auth: Guest token only (24h TTL, read-only). `Authorization: Bearer`.
 Guest tokens: `POST /api/auth/guest` → JWT with `role: "guest"`. Public endpoints use `require_auth_or_guest`. Chat requires `require_auth` (rejects guests, and nothing currently issues non-guest tokens).
 Rate limiting: per client IP (`get_client_ip` — rightmost non-private X-Forwarded-For, trusts only private/docker-network proxies). Per-route limits (10-30 req/min, see `@limiter.limit(...)` in each router). MemoryStorage (slowapi default): per-worker counters, not shared across processes. The MCP server forwards the caller's `X-Forwarded-For`, so MCP clients get their own buckets too, and Traefik limits `/ai-news/mcp` by `RemoteAddr` (ADR-006, ADR-001 amendment). The API logs `api_request` with `client_ip` for every request except `/health` and `/metrics`.

@@ -8,6 +8,7 @@ from slowapi import Limiter
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth import UserClaims, require_auth
+from src.api.errors import check_null_byte
 from src.api.ratelimit import get_client_ip
 from src.api.schemas import ChatRequest, ErrorWrapper
 from src.core.database import get_session
@@ -32,6 +33,8 @@ async def chat(
     _user: UserClaims = Depends(require_auth),
 ) -> StreamingResponse:
     """Chat with AI about news. Returns SSE stream."""
+    check_null_byte("question", body.question)
+    check_null_byte("topic", body.topic)
     service = _get_chat_service()
 
     return StreamingResponse(
